@@ -38,7 +38,7 @@ export function WorkspaceSettingsDialog({ children, initialPage }: WorkspaceSett
       }}
     >
       {children}
-      <DialogContent className="flex h-[min(680px,90vh)] w-[880px] gap-0 overflow-hidden p-0 sm:max-w-[94vw]">
+      <DialogContent className="flex h-[min(680px,90vh)] w-160 flex-col gap-0 overflow-hidden p-0 sm:max-w-[94vw]">
         <WorkspaceSettingsContent page={page} setPage={setPage} />
       </DialogContent>
     </Dialog>
@@ -60,30 +60,30 @@ function WorkspaceSettingsContent({ page, setPage }: WorkspaceSettingsContentPro
   })
 
   return (
-    <>
+    <div className="flex min-h-0 flex-1 flex-col gap-2 bg-muted p-2">
       <DialogTitle className="sr-only">Space settings</DialogTitle>
 
-      {/* Sidebar nav — top padding lines the "Settings" label up with the
-        page title across the divider. */}
-      <nav className="flex w-48 shrink-0 flex-col gap-0.5 border-r bg-muted p-3">
-        <p className="px-2.5 pt-4 pb-2 text-xs text-muted-foreground">Settings</p>
+      <nav
+        aria-label="Workspace settings"
+        className="mx-12 flex shrink-0 justify-center-safe gap-1 overflow-x-auto py-2"
+      >
         {pages.map(item => (
           <Button
             key={item.id}
             type="button"
             variant={page === item.id ? 'secondary' : 'ghost'}
-            size="sm"
+            aria-current={page === item.id ? 'page' : undefined}
             onClick={() => setPage(item.id)}
-            className="justify-start"
+            className="h-14 min-w-16 flex-col gap-1 px-2 text-xs [&>svg]:size-6"
           >
-            <item.icon stroke={1.75} />
+            <item.icon stroke={1.5} />
             {item.label}
           </Button>
         ))}
       </nav>
 
       {/* Page */}
-      <div className="relative scrollbar-thin min-w-0 flex-1 overflow-y-auto">
+      <div className="relative scrollbar-thin min-w-0 flex-1 overflow-y-auto rounded-md bg-background shadow-xs">
         <div className="px-8 py-7">
           {page === 'agents' && <AgentsSettings />}
           {page === 'general' && <GeneralSettings />}
@@ -91,6 +91,6 @@ function WorkspaceSettingsContent({ page, setPage }: WorkspaceSettingsContentPro
           {page === 'environment' && <EnvironmentSettings />}
         </div>
       </div>
-    </>
+    </div>
   )
 }
