@@ -14,6 +14,8 @@ import {
 } from '@/client/components/ui/alert-dialog'
 import { Button } from '@/client/components/ui/button'
 import { Input } from '@/client/components/ui/input'
+import { Popover, PopoverContent, PopoverTrigger } from '@/client/components/ui/popover'
+import { WorkspaceIcon } from '@/client/components/shared/workspace-icon'
 import { useDeleteWorkspace } from '@/client/features/home/api'
 import { useWorkspaceLayoutCtx } from '@/client/features/workspace/workspace-layout-context'
 import { harnessIcon, harnessLabel } from '@/client/features/harness/harness-presentation'
@@ -28,7 +30,9 @@ import { Tooltip, TooltipTrigger, TooltipContent } from '@/client/components/ui/
 import { useLive } from '@/client/features/chat/chat-store'
 
 import { useChangeWorkspaceHarness } from '@/client/features/workspace/api'
+import { useSaveWorkspaceName } from './api'
 import { SettingsPage, SettingsRow, SettingsSection } from './settings-layout'
+import { WorkspaceIconPicker } from './workspace-icon-picker'
 
 export function GeneralSettings() {
   const { demo, environment } = useAppConfig()
@@ -36,6 +40,11 @@ export function GeneralSettings() {
 
   return (
     <SettingsPage title="General" description="Basic details for this space">
+      <SettingsSection>
+        <WorkspaceNameSetting />
+        <WorkspaceIconSetting />
+      </SettingsSection>
+
       <SettingsSection>
         {environment === 'local' && (
           <SettingsRow
@@ -60,6 +69,78 @@ export function GeneralSettings() {
         </SettingsSection>
       )}
     </SettingsPage>
+  )
+}
+
+function WorkspaceNameSetting() {
+  const { workspaceId, name } = useWorkspaceLayoutCtx()
+  const save = useSaveWorkspaceName(workspaceId)
+  const current = name ?? 'Workspace'
+  return (
+    <SettingsRow
+      title="Name"
+      control={
+        <div className="flex w-56 flex-col gap-1">
+          <Input
+            key={current}
+            defaultValue={current}
+            aria-label="Workspace name"
+            disabled={save.isPending}
+            onBlur={event => {
+              const input = event.currentTarget
+              const next = input.value.trim()
+              input.value = next || current
+              if (next !== current) {
+                save.mutate(next || null, {
+                  onError: () => {
+                    input.value = current
+                  }
+                })
+              }
+            }}
+            onKeyDown={event => {
+              if (event.key === 'Escape') event.currentTarget.value = current
+              if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur()
+            }}
+          />
+          {save.error && (
+            <p role="alert" className="text-xs text-destructive">
+              {save.error.message}
+            </p>
+          )}
+        </div>
+      }
+    />
+  )
+}
+
+function WorkspaceIconSetting() {
+  const { layout, harness } = useWorkspaceLayoutCtx()
+  return (
+    <SettingsRow
+      title="Icon"
+      control={
+        <Popover>
+          <PopoverTrigger
+            aria-label="Change workspace icon"
+            className="inline-flex cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          >
+            <WorkspaceIcon
+              icon={layout.icon}
+              harness={harness}
+              workspaceTheme={layout.theme}
+              className="size-8 rounded-lg"
+            />
+          </PopoverTrigger>
+          <PopoverContent
+            align="end"
+            className="w-[min(32rem,calc(100vw-2rem))] gap-4 rounded-2xl p-6"
+          >
+            <WorkspaceIconPicker />
+          </PopoverContent>
+        </Popover>
+      }
+    />
   )
 }
 
