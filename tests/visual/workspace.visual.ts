@@ -189,7 +189,7 @@ describe('Workspace', () => {
     expect(cloudRequests).toEqual([])
   })
 
-  test('browser tab follows the workspace and restores the home icon', async page => {
+  test('browser tab follows workspace switches and restores the home icon', async page => {
     const apiPath = `/api/workspaces/${WORKSPACE}`
     await page.route(`**${apiPath}`, route =>
       route.fulfill({
@@ -200,16 +200,36 @@ describe('Workspace', () => {
         }
       })
     )
+    const secondPath = '/api/workspaces/acme-store'
+    await page.route('**/api/workspaces/acme-store**', route => {
+      const path = new URL(route.request().url()).pathname
+      if (path === secondPath) {
+        return route.fulfill({
+          json: {
+            ...(API[apiPath] as WorkspaceLayoutResponse),
+            apiBase: secondPath,
+            name: 'Research',
+            icon: { type: 'glyph', value: 'flask', background: 'theme' }
+          }
+        })
+      }
+      return route.fulfill({ json: API[path.replace(secondPath, apiPath)] ?? {} })
+    })
     await page.goto('/#/')
     const defaultIcon = page.locator('link[rel="icon"][href$=".svg"]')
     await expect(defaultIcon).toBeAttached()
     await page.getByRole('link', { name: `Open ${WORKSPACE}`, exact: true }).click()
     await expect(page.locator('title:text-is("Field notes")')).toBeAttached()
-    await expect(
-      page.locator(
-        `link[rel="icon"][href^="data:image/svg+xml,"][href*="${encodeURIComponent('🌱')}"]`
-      )
-    ).toBeAttached()
+    const seedling = page.locator(`link[rel="icon"][href*="${encodeURIComponent('🌱')}"]`)
+    const flask = page.locator('link[rel="icon"][href*="tabler-icon-flask"]')
+    await expect(seedling).toBeAttached()
+    await page.getByRole('button', { name: 'acme-store', exact: true }).click()
+    await expect(page.locator('title:text-is("Research")')).toBeAttached()
+    await expect(flask).toBeAttached()
+    await expect(seedling).toHaveCount(0)
+    await page.getByRole('button', { name: WORKSPACE, exact: true }).click()
+    await expect(seedling).toBeAttached()
+    await expect(flask).toHaveCount(0)
     await page.getByRole('link', { name: 'Home', exact: true }).click()
     await expect(page.locator('title:text-is("Moi Computer")')).toBeAttached()
     await expect(defaultIcon).toBeAttached()
