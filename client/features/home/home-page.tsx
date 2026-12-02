@@ -55,7 +55,7 @@ export function HomePage() {
 
   return (
     <div className="mx-auto w-full max-w-3xl px-8 pt-14 pb-16">
-      <HomeLogo className="mb-10" />
+      <HomeLogo />
 
       {count > 0 ? (
         <section>

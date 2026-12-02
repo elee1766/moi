@@ -1375,7 +1375,7 @@ api.patch('/api/settings', async c => {
 
 // Everything else: in production, serve the prebuilt client from `dist/` via
 // Hono's static handler (mime types, traversal-safe, optional precompression).
-// Hashed assets (`/chunk-….js`, `/favicon-….png`, …) are pinned immutable; the
+// Hashed assets (`/chunk-….js`, `/favicon-….svg`, …) are pinned immutable; the
 // unhashed `index.html` is not. Never mounted in dev — the live bundler serves
 // assets via the HTML route before Bun's `fetch` ever delegates here.
 if (prebuilt) {

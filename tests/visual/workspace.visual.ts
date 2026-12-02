@@ -184,8 +184,35 @@ describe('Workspace', () => {
     await takeSnapshot('waiting for settings')
     settings.resolve()
     await expect(page.getByText('acme-store').first()).toBeVisible()
+    await expect(page.getByRole('image', { name: 'Moi Computer' })).toBeVisible()
     await takeSnapshot()
     expect(cloudRequests).toEqual([])
+  })
+
+  test('browser tab follows the workspace and restores the home icon', async page => {
+    const apiPath = `/api/workspaces/${WORKSPACE}`
+    await page.route(`**${apiPath}`, route =>
+      route.fulfill({
+        json: {
+          ...(API[apiPath] as WorkspaceLayoutResponse),
+          name: 'Field notes',
+          icon: { type: 'emoji', value: '🌱', background: 'theme' }
+        }
+      })
+    )
+    await page.goto('/#/')
+    const defaultIcon = page.locator('link[rel="icon"][href$=".svg"]')
+    await expect(defaultIcon).toBeAttached()
+    await page.getByRole('link', { name: `Open ${WORKSPACE}`, exact: true }).click()
+    await expect(page.locator('title:text-is("Field notes")')).toBeAttached()
+    await expect(
+      page.locator(
+        `link[rel="icon"][href^="data:image/svg+xml,"][href*="${encodeURIComponent('🌱')}"]`
+      )
+    ).toBeAttached()
+    await page.getByRole('link', { name: 'Home', exact: true }).click()
+    await expect(page.locator('title:text-is("Moi Computer")')).toBeAttached()
+    await expect(defaultIcon).toBeAttached()
   })
 
   test('user menu links to Discord and feedback', async page => {

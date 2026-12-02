@@ -1,344 +1,42 @@
-import { useEffect, useRef } from 'react'
-
-import { cn } from '@/client/lib/cn'
-
-const GLYPH_ROWS = [
-  ['OOOOO', 'O.O.O', 'O.O.O'],
-  ['OOO', 'O.O', 'OOO'],
-  ['O', 'O', 'O']
-] as const
-
-const CELL_SIZE = 10
-const CELL_GAP = 3
-const CELL_RADIUS = 2.5
-const CELL_OPACITY: Record<string, number> = { O: 1, o: 0.5, '.': 0 }
-
-const INTRO_DURATION = 3000
-const INTRO_SEED = 2
-const INTRO_SPREAD = 3
-const FIELD_SPACING = 3
-const REST_THRESHOLD = 1e-3
-
-const WAVE_PARAMS = {
-  courantSquared: 0.14,
-  damping: 0.976,
-  driveAmplitude: 1.4,
-  driveFrequency: 0.027,
-  gain: 0.65,
-  fadeIn: 0.36,
-  fadeOut: 0.1
-} as const
-
-type Pixel = {
-  x: number
-  y: number
-  centerX: number
-  centerY: number
-  targetOpacity: number
-}
-
-type GlyphGeometry = {
-  width: number
-  height: number
-  fieldColumns: number
-  fieldRows: number
-  pixels: Pixel[]
-}
-
-function buildGlyph(rows: readonly string[]): GlyphGeometry {
-  const columns = Math.max(...rows.map(row => row.length))
-  const width = columns * CELL_SIZE + (columns - 1) * CELL_GAP
-  const height = rows.length * CELL_SIZE + (rows.length - 1) * CELL_GAP
-  const pixels: Pixel[] = []
-
-  rows.forEach((row, rowIndex) => {
-    Array.from(row).forEach((cell, columnIndex) => {
-      const targetOpacity = CELL_OPACITY[cell]
-      if (targetOpacity === undefined) return
-
-      const x = columnIndex * (CELL_SIZE + CELL_GAP)
-      const y = rowIndex * (CELL_SIZE + CELL_GAP)
-      pixels.push({
-        x,
-        y,
-        centerX: x + CELL_SIZE / 2,
-        centerY: y + CELL_SIZE / 2,
-        targetOpacity
-      })
-    })
-  })
-
-  return {
-    width,
-    height,
-    fieldColumns: Math.round(width / FIELD_SPACING) + 1,
-    fieldRows: Math.round(height / FIELD_SPACING) + 1,
-    pixels
-  }
-}
-
-const GLYPHS = GLYPH_ROWS.map(buildGlyph)
-
-function clamp(value: number, min: number, max: number): number {
-  return value < min ? min : value > max ? max : value
-}
-
-function easeInOut(value: number): number {
-  return value < 0.5 ? 2 * value * value : 1 - (-2 * value + 2) ** 2 / 2
-}
-
-class GlyphWaveEngine {
-  private readonly rects: (SVGRectElement | null)[]
-  private readonly svg: SVGSVGElement
-  private readonly geometry: GlyphGeometry
-  private animationFrame = 0
-  private running = false
-  private intro = true
-  private introStartedAt = -1
-  private field: Float32Array
-  private previousField: Float32Array
-  private nextField: Float32Array
-  private pointerActive = false
-  private pointerX = 0
-  private pointerY = 0
-  private activation = 0
-
-  constructor(rects: (SVGRectElement | null)[], svg: SVGSVGElement, geometry: GlyphGeometry) {
-    this.rects = rects
-    this.svg = svg
-    this.geometry = geometry
-    const fieldSize = geometry.fieldColumns * geometry.fieldRows
-    this.field = new Float32Array(fieldSize)
-    this.previousField = new Float32Array(fieldSize)
-    this.nextField = new Float32Array(fieldSize)
-  }
-
-  start(): void {
-    this.seedImpulse()
-    this.activation = 1
-    this.resume()
-  }
-
-  stop(): void {
-    cancelAnimationFrame(this.animationFrame)
-    this.running = false
-  }
-
-  handlePointerMove = (event: PointerEvent): void => {
-    const bounds = this.svg.getBoundingClientRect()
-    if (!bounds.width || !bounds.height) return
-
-    this.pointerActive =
-      event.clientX >= bounds.left &&
-      event.clientX <= bounds.right &&
-      event.clientY >= bounds.top &&
-      event.clientY <= bounds.bottom
-
-    if (this.pointerActive) {
-      this.pointerX = ((event.clientX - bounds.left) / bounds.width) * this.geometry.width
-      this.pointerY = ((event.clientY - bounds.top) / bounds.height) * this.geometry.height
-      this.resume()
-    }
-  }
-
-  private seedImpulse(): void {
-    const centerColumn = Math.round(this.geometry.width / 2 / FIELD_SPACING)
-    const centerRow = Math.round(this.geometry.height / 2 / FIELD_SPACING)
-    const spread = 2 * INTRO_SPREAD * INTRO_SPREAD
-
-    for (let row = 0; row < this.geometry.fieldRows; row++) {
-      for (let column = 0; column < this.geometry.fieldColumns; column++) {
-        const distance = (column - centerColumn) ** 2 + (row - centerRow) ** 2
-        const value = INTRO_SEED * Math.exp(-distance / spread)
-        const index = row * this.geometry.fieldColumns + column
-        this.field[index] = value
-        this.previousField[index] = value
-      }
-    }
-  }
-
-  private resume(): void {
-    if (this.running) return
-    this.running = true
-    this.animationFrame = requestAnimationFrame(this.animate)
-  }
-
-  private animate = (timestamp: number): void => {
-    this.stepWave()
-    if (this.pointerActive) this.driveWave(timestamp)
-
-    if (this.intro && !this.pointerActive) {
-      if (this.introStartedAt < 0) this.introStartedAt = timestamp
-      const progress = (timestamp - this.introStartedAt) / INTRO_DURATION
-      this.activation = 1 - easeInOut(Math.min(1, progress))
-      if (progress >= 1) this.intro = false
-    } else {
-      this.intro = false
-      const target = this.pointerActive ? 1 : 0
-      const fade = this.pointerActive ? WAVE_PARAMS.fadeIn : WAVE_PARAMS.fadeOut
-      this.activation += (target - this.activation) * fade
-    }
-
-    const peak = this.renderWave()
-    if (
-      this.intro ||
-      this.pointerActive ||
-      this.activation > REST_THRESHOLD ||
-      peak > REST_THRESHOLD
-    ) {
-      this.animationFrame = requestAnimationFrame(this.animate)
-      return
-    }
-
-    this.running = false
-    this.activation = 0
-    this.renderTargets()
-  }
-
-  private stepWave(): void {
-    const { fieldColumns, fieldRows } = this.geometry
-
-    for (let row = 1; row < fieldRows - 1; row++) {
-      for (let column = 1; column < fieldColumns - 1; column++) {
-        const index = row * fieldColumns + column
-        const laplacian =
-          this.field[index - 1] +
-          this.field[index + 1] +
-          this.field[index - fieldColumns] +
-          this.field[index + fieldColumns] -
-          4 * this.field[index]
-        this.nextField[index] =
-          (2 * this.field[index] -
-            this.previousField[index] +
-            WAVE_PARAMS.courantSquared * laplacian) *
-          WAVE_PARAMS.damping
-      }
-    }
-
-    const previousField = this.previousField
-    this.previousField = this.field
-    this.field = this.nextField
-    this.nextField = previousField
-  }
-
-  private driveWave(timestamp: number): void {
-    const column = clamp(
-      Math.round(this.pointerX / FIELD_SPACING),
-      1,
-      this.geometry.fieldColumns - 2
-    )
-    const row = clamp(Math.round(this.pointerY / FIELD_SPACING), 1, this.geometry.fieldRows - 2)
-    this.field[row * this.geometry.fieldColumns + column] =
-      WAVE_PARAMS.driveAmplitude * Math.sin(timestamp * WAVE_PARAMS.driveFrequency)
-  }
-
-  private sampleField(x: number, y: number): number {
-    const fieldX = clamp(x / FIELD_SPACING, 0, this.geometry.fieldColumns - 1)
-    const fieldY = clamp(y / FIELD_SPACING, 0, this.geometry.fieldRows - 1)
-    const left = Math.floor(fieldX)
-    const top = Math.floor(fieldY)
-    const right = Math.min(left + 1, this.geometry.fieldColumns - 1)
-    const bottom = Math.min(top + 1, this.geometry.fieldRows - 1)
-    const offsetX = fieldX - left
-    const offsetY = fieldY - top
-    const { fieldColumns } = this.geometry
-    const topLeft = this.field[top * fieldColumns + left]
-    const topRight = this.field[top * fieldColumns + right]
-    const bottomLeft = this.field[bottom * fieldColumns + left]
-    const bottomRight = this.field[bottom * fieldColumns + right]
-
-    return (
-      (topLeft * (1 - offsetX) + topRight * offsetX) * (1 - offsetY) +
-      (bottomLeft * (1 - offsetX) + bottomRight * offsetX) * offsetY
-    )
-  }
-
-  private renderWave(): number {
-    let peak = 0
-
-    this.geometry.pixels.forEach((pixel, index) => {
-      const element = this.rects[index]
-      if (!element) return
-
-      const sample = this.sampleField(pixel.centerX, pixel.centerY)
-      peak = Math.max(peak, Math.abs(sample))
-      const waveOpacity = clamp(0.5 + sample * WAVE_PARAMS.gain, 0, 1)
-      const opacity = pixel.targetOpacity * (1 - this.activation) + waveOpacity * this.activation
-      element.setAttribute('opacity', opacity.toFixed(3))
-    })
-
-    return peak
-  }
-
-  private renderTargets(): void {
-    this.geometry.pixels.forEach((pixel, index) => {
-      this.rects[index]?.setAttribute('opacity', String(pixel.targetOpacity))
-    })
-  }
-}
-
-type HomeLogoGlyphProps = {
-  geometry: GlyphGeometry
-}
-
-function HomeLogoGlyph({ geometry }: HomeLogoGlyphProps) {
-  const rects = useRef<(SVGRectElement | null)[]>([])
-  const svgRef = useRef<SVGSVGElement | null>(null)
-
-  useEffect(() => {
-    const svg = svgRef.current
-    if (!svg || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-
-    const engine = new GlyphWaveEngine(rects.current, svg, geometry)
-    engine.start()
-    window.addEventListener('pointermove', engine.handlePointerMove)
-
-    return () => {
-      engine.stop()
-      window.removeEventListener('pointermove', engine.handlePointerMove)
-    }
-  }, [geometry])
-
+export function HomeLogo() {
   return (
     <svg
-      ref={svgRef}
-      className="h-8 w-auto"
-      viewBox={`0 0 ${geometry.width} ${geometry.height}`}
-      fill="currentColor"
-      aria-hidden="true"
-    >
-      {geometry.pixels.map((pixel, index) => (
-        <rect
-          key={`${pixel.x}-${pixel.y}`}
-          ref={element => {
-            rects.current[index] = element
-          }}
-          x={pixel.x}
-          y={pixel.y}
-          width={CELL_SIZE}
-          height={CELL_SIZE}
-          rx={CELL_RADIUS}
-          opacity={pixel.targetOpacity}
-        />
-      ))}
-    </svg>
-  )
-}
-
-type HomeLogoProps = {
-  className?: string
-}
-
-export function HomeLogo({ className }: HomeLogoProps) {
-  return (
-    <div
       role="img"
-      aria-label="Moi"
-      className={cn('flex items-center gap-2 text-accent', className)}
+      aria-label="Moi Computer"
+      className="mb-12 block h-10 w-auto max-w-full text-accent"
+      width="1369"
+      height="120"
+      viewBox="0 0 1369 120"
+      preserveAspectRatio="xMinYMid meet"
+      fill="currentColor"
     >
-      {GLYPHS.map((geometry, index) => (
-        <HomeLogoGlyph key={index} geometry={geometry} />
-      ))}
-    </div>
+      <path d="M118.828 38.8294C119.579 39.5796 120 40.597 120 41.6578V119.001C120 119.553 119.552 120.001 119 120.001H85.001C84.4487 120.001 84.001 119.553 84.001 119.001V81C84.001 80.4477 83.5533 80 83.001 80H77.001C76.4487 80 76.001 80.4477 76.001 81V119.001C76.001 119.553 75.5533 120.001 75.001 120.001H45.001C44.4487 120.001 44.001 119.553 44.001 119.001V81C44.001 80.4477 43.5533 80 43.001 80H37.001C36.4487 80 36.001 80.4477 36.001 81V119.001C36.001 119.553 35.5533 120.001 35.001 120.001H1C0.447715 120.001 0 119.553 0 119.001V1.00098C0 0.448691 0.447715 0.000976562 1 0.000976562H78.3431C79.404 0.000976562 80.4214 0.422404 81.1716 1.17255L118.828 38.8294Z" />
+      <path
+        d="M246.828 38.8284C247.579 39.5785 248 40.596 248 41.6569V78.3432C248 79.404 247.579 80.4214 246.828 81.1716L209.172 118.829C208.421 119.58 207.404 120.001 206.343 120.001H169.657C168.596 120.001 167.579 119.58 166.828 118.829L129.172 81.1725C128.421 80.4224 128 79.405 128 78.3441V41.6578C128 40.5969 128.421 39.5795 129.172 38.8294L166.828 1.17161C167.579 0.421418 168.596 -2.59001e-05 169.657 1.19382e-09L206.343 0.000895663C207.404 0.000921562 208.421 0.422334 209.172 1.17243L246.828 38.8284ZM185.001 40C184.449 40 184.001 40.4477 184.001 41V79C184.001 79.5523 184.449 80 185.001 80H191.001C191.553 80 192.001 79.5523 192.001 79V41C192.001 40.4477 191.553 40 191.001 40H185.001Z"
+        fillRule="evenodd"
+        clipRule="evenodd"
+      />
+      <path d="M256 1C256 0.447716 256.448 0 257 0H295C295.552 0 296 0.447715 296 1V119C296 119.553 295.552 120 295 120H257C256.448 120 256 119.553 256 119V1Z" />
+      <path d="M470.828 38.8294C471.579 39.5796 472 40.597 472 41.6578V54.998C472 55.5503 471.552 55.998 471 55.998H392.532C391.98 55.998 391.532 56.4458 391.532 56.998V62.998C391.532 63.5503 391.98 63.998 392.532 63.998H471C471.552 63.998 472 64.4458 472 64.998V78.3441C472 79.405 471.579 80.4224 470.828 81.1725L433.172 118.829C432.421 119.58 431.404 120.001 430.343 120.001H393.657C392.596 120.001 391.579 119.58 390.828 118.829L353.172 81.1735C352.421 80.4234 352 79.406 352 78.3451V41.6588C352 40.5979 352.421 39.5805 353.172 38.8304L390.828 1.17258C391.579 0.422418 392.596 0.000976562 393.657 0.000976562H430.343C431.404 0.000976562 432.421 0.422404 433.172 1.17255L470.828 38.8294Z" />
+      <path
+        d="M598.828 38.8294C599.579 39.5796 600 40.597 600 41.6578V78.3441C600 79.405 599.579 80.4224 598.828 81.1725L561.172 118.829C560.421 119.58 559.404 120.001 558.343 120.001H521.657C520.596 120.001 519.579 119.58 518.828 118.829L481.172 81.1735C480.421 80.4234 480 79.406 480 78.3451V41.6588C480 40.5979 480.421 39.5805 481.172 38.8304L518.828 1.17258C519.579 0.422418 520.596 0.000976562 521.657 0.000976562H558.343C559.404 0.000976562 560.421 0.422404 561.172 1.17255L598.828 38.8294ZM537 40.001C536.448 40.001 536 40.4487 536 41.001V79.001C536 79.5533 536.448 80.001 537 80.001H543C543.552 80.001 544 79.5533 544 79.001V41.001C544 40.4487 543.552 40.001 543 40.001H537Z"
+        fillRule="evenodd"
+        clipRule="evenodd"
+      />
+      <path d="M726.828 38.8294C727.579 39.5795 728 40.5969 728 41.6578V119.001C728 119.553 727.552 120.001 727 120.001H693C692.448 120.001 692 119.553 692 119.001V81.001C692 80.4487 691.552 80.001 691 80.001H685C684.448 80.001 684 80.4487 684 81.001V119C684 119.552 683.552 120 683 120H653.001C652.449 120 652.001 119.552 652.001 119V81.001C652.001 80.4487 651.553 80.001 651.001 80.001H645.001C644.449 80.001 644.001 80.4487 644.001 81.001V119.001C644.001 119.553 643.553 120.001 643.001 120.001H609C608.448 120.001 608 119.553 608 119.001V1.00094C608 0.448661 608.448 0.000950872 609 0.00094413L686.343 2.98456e-10C687.404 -1.29501e-05 688.421 0.421429 689.172 1.17161L726.828 38.8294Z" />
+      <path
+        d="M814.707 0.000944241C815.767 0.000957132 816.785 0.42237 817.535 1.17248L855.192 38.8284C855.942 39.5786 856.363 40.596 856.363 41.6569V79C856.363 79.5523 855.916 80 855.363 80H817.363C816.811 80 816.363 80.4477 816.363 81V119.001C816.363 119.553 815.916 120.001 815.363 120.001H737.36C736.809 120.001 736.362 119.555 736.36 119.004L736.003 1.00303C736.001 0.449558 736.45 -6.72563e-06 737.003 0L814.707 0.000944241ZM793.363 40C792.811 40 792.363 40.4477 792.363 41V79C792.363 79.5523 792.811 80 793.363 80H799.363C799.916 80 800.363 79.5523 800.363 79V41C800.363 40.4477 799.916 40 799.363 40H793.363Z"
+        fillRule="evenodd"
+        clipRule="evenodd"
+      />
+      <path d="M984.363 78.3432C984.363 79.404 983.942 80.4214 983.192 81.1716L945.535 118.829C944.785 119.58 943.767 120.001 942.706 120.001H906.02C904.959 120.001 903.942 119.58 903.192 118.829L865.535 81.1725C864.785 80.4224 864.363 79.405 864.363 78.3441V0.999999C864.363 0.447707 864.811 -9.63105e-06 865.363 1.55386e-10L919.363 0.000941686C919.916 0.000951317 920.363 0.448664 920.363 1.00094V79.001C920.363 79.5533 920.811 80.001 921.363 80.001H927.363C927.916 80.001 928.363 79.5533 928.363 79.001V1.00094C928.363 0.448666 928.811 0.000951316 929.363 0.000941686L983.363 1.93584e-10C983.916 -9.63101e-06 984.363 0.447708 984.363 1V78.3432Z" />
+      <path d="M1111.36 0.000976562C1111.91 0.000976562 1112.36 0.448692 1112.36 1.00098V79.001C1112.36 79.5533 1111.91 80.001 1111.36 80.001H1073.36C1072.81 80.001 1072.36 80.4487 1072.36 81.001V119.001C1072.36 119.553 1071.91 120.001 1071.36 120.001H1033.36C1032.81 120.001 1032.36 119.553 1032.36 119.001V81.001C1032.36 80.4487 1031.92 80.001 1031.36 80.001H993.362C992.81 80.001 992.362 79.5533 992.362 79.001V1.00098C992.362 0.448691 992.81 0.000976562 993.362 0.000976562H1111.36Z" />
+      <path d="M1240.36 35C1240.36 35.5523 1239.92 36 1239.36 36H1201.36C1200.81 36 1200.36 36.4477 1200.36 37V43C1200.36 43.5523 1200.81 44 1201.36 44H1239.36C1239.92 44 1240.36 44.4477 1240.36 45V75C1240.36 75.5523 1239.92 76 1239.36 76H1201.36C1200.81 76 1200.36 76.4477 1200.36 77V83C1200.36 83.5523 1200.81 84 1201.36 84H1239.36C1239.92 84 1240.36 84.4477 1240.36 85V119C1240.36 119.552 1239.92 120 1239.36 120H1162.02C1160.96 120 1159.94 119.579 1159.19 118.828L1121.53 81.1726C1120.78 80.4224 1120.36 79.405 1120.36 78.3441V41.6578C1120.36 40.597 1120.78 39.5796 1121.53 38.8294L1159.19 1.17161C1159.94 0.421441 1160.96 0 1162.02 0H1239.36C1239.92 0 1240.36 0.447715 1240.36 1V35Z" />
+      <path
+        d="M1326.71 0.000944131C1327.77 0.00095708 1328.79 0.42237 1329.54 1.17248L1367.19 38.8284C1367.94 39.5786 1368.36 40.596 1368.36 41.6569V79C1368.36 79.5523 1367.92 80 1367.36 80H1330.78C1329.89 80 1329.44 81.0771 1330.07 81.7071L1366.66 118.294C1367.29 118.924 1366.84 120.001 1365.95 120.001H1248.36C1248.36 120.001 1248.36 120 1248.36 120C1248.36 120 1248.36 120 1248.36 120V1C1248.36 0.447712 1248.81 -6.74174e-06 1249.36 0L1326.71 0.000944131ZM1305.36 40C1304.81 40 1304.36 40.4477 1304.36 41V79C1304.36 79.5523 1304.81 80 1305.36 80H1311.36C1311.92 80 1312.36 79.5523 1312.36 79V41C1312.36 40.4477 1311.92 40 1311.36 40H1305.36Z"
+        fillRule="evenodd"
+        clipRule="evenodd"
+      />
+    </svg>
   )
 }

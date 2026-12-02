@@ -60,11 +60,18 @@ function renderIconContent(
   }
 }
 
+export function workspaceIconColors(
+  icon: WorkspaceIconProps['icon'],
+  theme: WorkspaceLayout['theme']
+) {
+  if (icon?.type !== 'upload' && icon?.background === 'theme') {
+    return resolveThemeColorOverrides(theme) ?? deriveThemeColors(DEFAULT_PRIMARY_COLOR)
+  }
+}
+
 export function WorkspaceIcon({ className, icon, harness, workspaceTheme }: WorkspaceIconProps) {
-  const themed = icon?.type !== 'upload' && icon?.background === 'theme'
-  const colors = themed
-    ? (resolveThemeColorOverrides(workspaceTheme) ?? deriveThemeColors(DEFAULT_PRIMARY_COLOR))
-    : undefined
+  const colors = workspaceIconColors(icon, workspaceTheme)
+  const themed = !!colors
   const fallbackIcon = harnessIcon[harness ?? 'claude-code']
 
   return (

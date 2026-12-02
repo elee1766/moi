@@ -1,3 +1,4 @@
+import { WorkspaceTabMetadata } from './workspace-tab-metadata'
 import { WorkspaceRegistration } from './workspace-registration'
 import { WorkspaceErrorMessage } from '@/client/features/workspace/workspace-error-states'
 import { WorkspaceFallbackScreen } from '@/client/features/workspace/workspace-fallback-screen'
@@ -47,6 +48,7 @@ export function WorkspaceRoute({ id }: WorkspaceRouteProps) {
     <SidebarLayout>
       <Workspace id={id}>
         <WorkspaceLayoutProvider key={id} id={id}>
+          <WorkspaceTabMetadata />
           <WorkspaceEntry id={id} />
         </WorkspaceLayoutProvider>
       </Workspace>
