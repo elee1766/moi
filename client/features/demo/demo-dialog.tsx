@@ -174,7 +174,10 @@ function DemoDialogContent() {
             </li>
           </ul>
 
-          <Button render={<a href="/cloud/login" />} className="mt-6">
+          <Button
+            render={<a href="/cloud/login" data-instrumentation-id="demo-sign-in" />}
+            className="mt-6"
+          >
             Sign in
             <IconArrowRight data-icon="inline-end" stroke={1.5} />
           </Button>

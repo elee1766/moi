@@ -63,6 +63,7 @@ export function DemoBanner() {
               type="button"
               ref={triggerRef}
               aria-label="Set up Moi"
+              data-instrumentation-id="demo-set-up"
               className={cn(
                 'flex size-full cursor-pointer items-center justify-end rounded-[inherit] text-left transition-[padding] duration-200 ease-in-out outline-none focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none',
                 expanded && 'pr-9 pl-4'

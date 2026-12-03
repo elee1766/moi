@@ -624,6 +624,7 @@ describe('Workspace', () => {
       const banner = header.getByRole('button', { name: 'Set up Moi', exact: true })
       await expect(pane.getByRole('button', { name: 'Create tab', exact: true })).toBeVisible()
       await expect(banner).toBeVisible()
+      await expect(banner).toHaveAttribute('data-instrumentation-id', 'demo-set-up')
       await expect(header.getByRole('button', { name: 'Users in this workspace' })).toHaveCount(0)
       await expect(header.getByRole('group', { name: 'Recently active agents' })).toHaveCount(0)
       await expect(page.getByRole('button', { name: 'Set up Moi' })).toHaveCount(1)
@@ -658,11 +659,16 @@ describe('Workspace', () => {
       await page.goto(WORKSPACE_PAGE)
       await expect(page.getByRole('button', { name: 'Collapse demo banner' })).toBeVisible()
       await takeSnapshot('expanded workspace header banner')
-      await page.getByRole('button', { name: 'Set up Moi', exact: true }).click()
+      const setup = page.locator('button[data-instrumentation-id="demo-set-up"]')
+      await expect(setup).toHaveCount(1)
+      await setup.getByText("You're playing with a demo workspace", { exact: false }).click()
       await expect(page.getByRole('button', { name: 'Collapse demo banner' })).toHaveCount(0)
       const dialog = page.getByRole('dialog', { name: 'Set up your Moi' })
       await expect(dialog).toBeVisible()
-      await expect(dialog.getByRole('link', { name: 'Sign in' })).toBeVisible()
+      await expect(dialog.getByRole('link', { name: 'Sign in' })).toHaveAttribute(
+        'data-instrumentation-id',
+        'demo-sign-in'
+      )
       await takeSnapshot('demo dialog with vivid checker')
     },
     {
