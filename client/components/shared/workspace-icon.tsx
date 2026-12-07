@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { IconDots } from '@tabler/icons-react'
 
-import { harnessIcon } from '@/client/features/harness/harness-presentation'
+import { harnessIcon } from '@/client/lib/harness-presentation'
 import { resolveIdentityIcon } from '@/client/lib/identity-icon-registry'
 import { cn } from '@/client/lib/cn'
 import { DEFAULT_PRIMARY_COLOR, deriveThemeColors, resolveThemeColorOverrides } from '@/lib/themes'

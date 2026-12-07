@@ -1,7 +1,7 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { jsonRequest, requestJson, requestVoid } from '@/client/api/http'
 import type { HarnessStatuses, HarnessLogin, HarnessType } from '@/lib/types'
-import { rememberAcpAgents } from './harness-presentation'
+import { rememberAcpAgents } from '@/client/lib/harness-presentation'
 
 export function startHarnessLogin(harness: HarnessType): Promise<HarnessLogin> {
   return requestJson(

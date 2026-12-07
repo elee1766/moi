@@ -1,7 +1,7 @@
 import { harnessIcon } from '@/client/components/shared/workspace-icon'
 import type { WorkspaceSuggestion, WorkspaceEntry, HarnessType } from '@/lib/types'
 
-import { harnessLabel } from '@/client/features/harness/harness-presentation'
+import { harnessLabel } from '@/client/lib/harness-presentation'
 
 type WorkspaceAgentIconsProps = {
   harnesses: HarnessType[]

@@ -1,4 +1,4 @@
-import { harnessDescription } from '@/client/features/harness/harness-presentation'
+import { harnessDescription } from '@/client/lib/harness-presentation'
 import { HARNESS_INSTRUCTIONS } from '@/lib/harness-instructions'
 import type { BuiltinHarnessType, HarnessStatuses, HarnessType } from '@/lib/types'
 import { HARNESS_ORDER, isAcpHarness, orderHarnesses } from '@/lib/harness-types'

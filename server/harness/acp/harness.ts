@@ -19,6 +19,7 @@ import {
   sendAcpMessage
 } from './session'
 import type { AcpAgentEntry } from './agents'
+import { ensureAgentDownloaded } from './registry-agents'
 import { archiveAcpSession } from './archived'
 import { getAcpProcessInfo, killAcpWorkspace, killAllAcpClients } from './client'
 import { findCommand } from '../executable'
@@ -122,8 +123,11 @@ export function createAcpHarness({
 // A harness for an agent-list entry. No mode is forced: permission requests
 // are approved by the client (./client.ts), which is what moi's trust model
 // asks for, and works for any agent whatever its mode ids are.
+// A registry binary counts as installed before its first download: starting
+// the agent fetches it.
 export function acpAgentHarness(harness: AcpHarnessType, agent: AcpAgentEntry): Harness {
-  const executable = () => findCommand(agent.command)
+  const { download } = agent
+  const executable = () => (download ? agent.command : findCommand(agent.command))
   return createAcpHarness({
     label: agent.name,
     executable,
@@ -131,8 +135,8 @@ export function acpAgentHarness(harness: AcpHarnessType, agent: AcpAgentEntry): 
     config: {
       id: harness,
       provider: 'acp',
-      supportsImages: true,
       async spawn(ctx) {
+        if (download) await ensureAgentDownloaded({ ...agent, download })
         const command = executable()
         if (!command) throw new Error(`${agent.command} not found on PATH`)
         return {

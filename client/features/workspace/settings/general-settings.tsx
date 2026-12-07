@@ -18,7 +18,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/client/components/ui/
 import { WorkspaceIcon } from '@/client/components/shared/workspace-icon'
 import { useDeleteWorkspace } from '@/client/features/home/api'
 import { useWorkspaceLayoutCtx } from '@/client/features/workspace/workspace-layout-context'
-import { harnessIcon, harnessLabel } from '@/client/features/harness/harness-presentation'
+import { harnessIcon, harnessLabel } from '@/client/lib/harness-presentation'
 import {
   DropdownMenu,
   DropdownMenuTrigger,

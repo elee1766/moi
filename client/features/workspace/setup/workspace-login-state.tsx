@@ -1,6 +1,6 @@
 import { Button } from '@/client/components/ui/button'
 import { HarnessLoginPanel } from '@/client/features/harness/harness-login-panel'
-import { harnessLabel } from '@/client/features/harness/harness-presentation'
+import { harnessLabel } from '@/client/lib/harness-presentation'
 import type { LoginHarness } from '@/client/features/harness/api'
 
 type WorkspaceLoginStateProps = {

@@ -2,7 +2,7 @@ import { IconCircleCheckFilled } from '@tabler/icons-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/client/components/ui/tooltip'
 import { cn } from '@/client/lib/cn'
 import type { HarnessType } from '@/lib/types'
-import { harnessLabel, harnessIcon } from './harness-presentation'
+import { harnessLabel, harnessIcon } from '@/client/lib/harness-presentation'
 
 export type HarnessOption = {
   harness: HarnessType

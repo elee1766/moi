@@ -129,6 +129,14 @@ harness are built on it:
   }
   ```
 
+  An entry can name an agent from the public
+  [ACP registry](https://agentclientprotocol.com/registry) instead of a
+  command (`{ "registry": "opencode" }`), and override its fields. Moi caches
+  the registry in `acp-registry.json` in the data dir, refreshes it in the
+  background once a day, and launches the agent through `npx` or `uvx`, or from
+  its binary archive, downloaded (and checked against the registry's sha256)
+  into `acp-agents/<id>/<version>/` in the data dir on first start.
+
   The generic adapter forces no session mode: it approves permission requests
   (moi's trust model), takes image support from `promptCapabilities.image`, and
   reads models from a `model`-category session config option, switching them
@@ -148,6 +156,7 @@ acp/                  provider-agnostic protocol
   session.ts          per-session state machine, driven by AcpProviderConfig
   discovery.ts        session/list, model catalog, home-card preview
   agents.ts           the user's agent list (acp-agents.json)
+  registry-agents.ts  ACP registry cache, launch specs, binary downloads
   harness.ts          createAcpHarness, acpAgentHarness
 hermes/               provider specifics only
   discovery.ts        profile discovery (the importable "agents")
