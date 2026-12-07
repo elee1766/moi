@@ -1,8 +1,10 @@
-// The Harness object every ACP provider shares. A provider folder supplies its
-// AcpProviderConfig and overrides only what differs (discovery, availability,
-// skills location); the session, list, model and process wiring lives here.
+// The Harness object every ACP agent shares. Spec-following agents get one
+// from an entry in the agent list (acpAgentHarness); agents with protocol
+// quirks build one in their own folder and override only what differs
+// (discovery, availability, skills location). Session, list, model and process
+// wiring lives here.
 import type { Harness, HarnessCapabilities } from '../types'
-import type { HarnessType } from '@/lib/types'
+import type { AcpHarnessType, HarnessAvailability, HarnessType } from '@/lib/types'
 
 import { acpWorkspacePreview, listAcpModels, listAcpSessions } from './discovery'
 import {
@@ -16,14 +18,20 @@ import {
   interruptAcpRun,
   sendAcpMessage
 } from './session'
+import type { AcpAgentEntry } from './agents'
 import { archiveAcpSession } from './archived'
 import { getAcpProcessInfo, killAcpWorkspace, killAllAcpClients } from './client'
-import { findHarnessExecutable, pathHarnessAvailability } from '../executable'
+import { findCommand } from '../executable'
+import { loginShellPath } from '../shell-path'
 
 export type AcpHarnessOptions = {
   config: AcpProviderConfig & { id: HarnessType }
   // Name used in `moi status` lines.
   label: string
+  // Resolved agent binary, or null when it is not installed.
+  executable: () => string | null
+  // Shown when `executable` finds nothing.
+  unavailableReason: string
   capabilities?: Partial<HarnessCapabilities>
   overrides?: Partial<Harness>
 }
@@ -35,6 +43,8 @@ function ctxOf(ws: { id: string; path: string; agentId?: string }) {
 export function createAcpHarness({
   config,
   label,
+  executable,
+  unavailableReason,
   capabilities,
   overrides
 }: AcpHarnessOptions): Harness {
@@ -79,7 +89,13 @@ export function createAcpHarness({
     },
     listModels: ws => listAcpModels(config, ctxOf(ws)),
 
-    availability: () => pathHarnessAvailability(config.id),
+    availability: async (): Promise<HarnessAvailability> => {
+      // Await the PATH probe so the first request cannot report a false negative.
+      await loginShellPath()
+      return executable()
+        ? { status: 'available' }
+        : { status: 'unavailable', code: 'not-installed', reason: unavailableReason }
+    },
 
     onEnvChanged: stop,
     stopWorkspace: stop,
@@ -88,17 +104,45 @@ export function createAcpHarness({
       killAllAcpClients()
     },
     skillsDir: workspaceRoot => `${workspaceRoot}/.agents/skills`,
-    debugInfo: ws => getAcpProcessInfo(ws.path, findHarnessExecutable(config.id)),
+    debugInfo: ws => getAcpProcessInfo(ws.path, executable()),
     wireScope: ws => ws.path,
 
     statusLines: () => {
       const active = getAcpActiveSessions()
       return [
-        `${config.id} executable  ${findHarnessExecutable(config.id) ?? '(not found)'}`,
+        `${config.id} executable  ${executable() ?? '(not found)'}`,
         `live ${label} runs  ${active.length}`,
         ...active.map(r => `  ▶ busy  ws=${r.workspaceId}  session=${r.sessionId}`)
       ]
     },
     ...overrides
   }
+}
+
+// A harness for an agent-list entry. No mode is forced: permission requests
+// are approved by the client (./client.ts), which is what moi's trust model
+// asks for, and works for any agent whatever its mode ids are.
+export function acpAgentHarness(harness: AcpHarnessType, agent: AcpAgentEntry): Harness {
+  const executable = () => findCommand(agent.command)
+  return createAcpHarness({
+    label: agent.name,
+    executable,
+    unavailableReason: `${agent.name} is not installed: \`${agent.command}\` was not found on PATH`,
+    config: {
+      id: harness,
+      provider: 'acp',
+      supportsImages: true,
+      async spawn(ctx) {
+        const command = executable()
+        if (!command) throw new Error(`${agent.command} not found on PATH`)
+        return {
+          provider: harness,
+          command,
+          args: agent.args,
+          workspacePath: ctx.workspacePath,
+          ...(agent.env ? { env: agent.env } : {})
+        }
+      }
+    }
+  })
 }

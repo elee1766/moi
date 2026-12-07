@@ -103,16 +103,42 @@ Current harnesses:
 | OpenClaw (gateway)      | `openclaw/session.ts`    | `openclaw/adapter.ts`    | shipped, experimental |
 | Codex (app-server)      | `codex/session.ts`       | `codex/adapter.ts`       | shipped, experimental |
 | Hermes (ACP)            | `acp/session.ts`         | `acp/adapter.ts`         | shipped, experimental |
-| towa (ACP)              | `acp/session.ts`         | `acp/adapter.ts`         | experimental          |
+| ACP agents (`acp:<id>`) | `acp/session.ts`         | `acp/adapter.ts`         | experimental          |
 
 `acp/` is the odd one out: it is **not** a harness, it is the shared
-implementation of the Agent Client Protocol (stdio JSON-RPC). `hermes/` and
-`towa/` are providers built on it. Any other ACP-speaking agent (Gemini CLI,
-opencode, Zed's agents) should become another thin folder that calls
-`createAcpHarness` rather than a copy of the protocol. Models are read from a
-`model`-category session config option when the agent sends one (switched with
-`session/set_config_option`), and from the pre-1.0 `models` field otherwise
-(switched with `session/set_model`). The split is:
+implementation of the Agent Client Protocol (stdio JSON-RPC). Two kinds of
+harness are built on it:
+
+- **ACP agents** that follow the spec need no code. Each entry in
+  `acp-agents.json` in the data dir becomes the harness `acp:<id>`, built by
+  `acpAgentHarness` and listed by the registry next to the built-in ones. The
+  status endpoint carries the entry's name, description and icon, so the client
+  shows it without a static label:
+
+  ```json
+  {
+    "agents": [
+      { "id": "towa", "name": "towa", "command": "towa", "args": ["serve"] },
+      {
+        "id": "gemini",
+        "name": "Gemini CLI",
+        "command": "npx",
+        "args": ["-y", "@google/gemini-cli", "--acp"]
+      }
+    ]
+  }
+  ```
+
+  The generic adapter forces no session mode: it approves permission requests
+  (moi's trust model), takes image support from `promptCapabilities.image`, and
+  reads models from a `model`-category session config option, switching them
+  with `session/set_config_option`.
+
+- **Agents with protocol quirks** get a provider folder that builds a harness
+  with `createAcpHarness` and overrides only what differs. `hermes/` is one: it
+  implements a pre-1.0 revision (`session/set_model` and the `models` field,
+  which the session layer falls back to), has no `session/delete`, and binds
+  workspaces to profiles.
 
 ```
 acp/                  provider-agnostic protocol
@@ -121,17 +147,13 @@ acp/                  provider-agnostic protocol
   adapter.ts          session/update → Turn/ToolCall (+ chunk accumulation)
   session.ts          per-session state machine, driven by AcpProviderConfig
   discovery.ts        session/list, model catalog, home-card preview
-  harness.ts          createAcpHarness: the shared Harness object
+  agents.ts           the user's agent list (acp-agents.json)
+  harness.ts          createAcpHarness, acpAgentHarness
 hermes/               provider specifics only
   discovery.ts        profile discovery (the importable "agents")
   index.ts            AcpProviderConfig + Harness overrides
   NOTES.md            protocol research + backend quirks
-towa/
-  index.ts            AcpProviderConfig (`towa serve`)
 ```
-
-A new ACP provider supplies an `AcpProviderConfig`: an id, the spawn spec
-(binary + args), the no-prompt mode id, and whether images ride inline.
 
 `wire.ts` re-exports the schema-generated types from
 `@agentclientprotocol/sdk` — a **types-only, dev-only** dependency, since

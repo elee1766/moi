@@ -79,7 +79,7 @@ function HarnessOptionButton({ option, selected, onSelect, className }: HarnessO
       )}
     >
       <span className="relative inline-flex">
-        <img src={harnessIcon[option.harness]} alt="" className="size-8 shrink-0" />
+        <img src={harnessIcon(option.harness)} alt="" className="size-8 shrink-0" />
         {selected && (
           <IconCircleCheckFilled
             size={16}
@@ -90,7 +90,7 @@ function HarnessOptionButton({ option, selected, onSelect, className }: HarnessO
         )}
       </span>
       <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="text-sm font-medium text-foreground">{harnessLabel[option.harness]}</span>
+        <span className="text-sm font-medium text-foreground">{harnessLabel(option.harness)}</span>
         <span className="text-xs leading-4 text-muted-foreground">{option.description}</span>
       </span>
     </button>

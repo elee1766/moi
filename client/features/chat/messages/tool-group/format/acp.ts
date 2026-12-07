@@ -1,6 +1,7 @@
-// towa vocabulary. towa sends a display-ready ACP title ("Run command") and the
-// raw tool arguments as `rawInput`, so the label is the title and the brief
-// comes from the argument that names the target.
+// Generic ACP vocabulary, for agents from the agent list. The spec gives a
+// display-ready `title` ("Run command") and the raw arguments as `rawInput`, so
+// the label is the title and the brief comes from the argument that names the
+// target.
 import type { ToolCall } from '@/lib/types'
 
 import { prettifyShellCommand } from './shell'
@@ -24,4 +25,4 @@ function brief(call: ToolCall, shorten: Shorten): string {
   return ''
 }
 
-export const towaFormatter: ToolFormatter = { displayName, brief }
+export const acpFormatter: ToolFormatter = { displayName, brief }

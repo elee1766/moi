@@ -106,7 +106,7 @@ function SetupPreview({ mocks, client, environment, harness, scenario }: SetupPr
               variant={harness === value ? 'default' : 'secondary'}
               onClick={() => restart({ harness: value })}
             >
-              {harnessLabel[value]}
+              {harnessLabel(value)}
             </Button>
           ))}
         </div>

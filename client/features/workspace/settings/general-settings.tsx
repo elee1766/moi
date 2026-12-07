@@ -245,8 +245,8 @@ function WorkspaceHarnessSetting() {
                   disabled={Boolean(reason) || change.isPending}
                   aria-label="Agent"
                 >
-                  <img src={harnessIcon[current]} alt="" className="size-4 shrink-0" />
-                  {harnessLabel[current]}
+                  <img src={harnessIcon(current)} alt="" className="size-4 shrink-0" />
+                  {harnessLabel(current)}
                   <IconChevronDown stroke={1.5} />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="min-w-44">
@@ -256,8 +256,8 @@ function WorkspaceHarnessSetting() {
                   >
                     {(['claude-code', 'codex'] as const).map(option => (
                       <DropdownMenuRadioItem key={option} value={option}>
-                        <img src={harnessIcon[option]} alt="" className="size-4 shrink-0" />
-                        {harnessLabel[option]}
+                        <img src={harnessIcon(option)} alt="" className="size-4 shrink-0" />
+                        {harnessLabel(option)}
                       </DropdownMenuRadioItem>
                     ))}
                   </DropdownMenuRadioGroup>

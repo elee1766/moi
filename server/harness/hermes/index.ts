@@ -19,7 +19,11 @@ import {
   resolveHermesProfile
 } from './discovery'
 import { hermesModels } from './models'
-import { findHarnessExecutable, pathHarnessAvailability } from '../executable'
+import {
+  findHarnessExecutable,
+  harnessUnavailableReason,
+  pathHarnessAvailability
+} from '../executable'
 
 // Hermes ships three session modes; `dont_ask` is the one that auto-allows
 // file edits without an approval round-trip, matching moi's
@@ -60,6 +64,8 @@ const config: AcpProviderConfig = {
 export const hermesHarness = createAcpHarness({
   label: 'Hermes',
   config,
+  executable: () => findHarnessExecutable('hermes'),
+  unavailableReason: harnessUnavailableReason('hermes'),
   capabilities: {
     // `session/set_model` works mid-session, but drops session-scoped MCP
     // servers (NOTES.md §3.10). Safe today because moi attaches none.

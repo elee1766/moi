@@ -39,7 +39,6 @@ for (const type of ['claude-code', 'codex'] as const) {
         '/api/harnesses/status': {
           openclaw: { availability: { status: 'unavailable', reason: 'Not installed' } },
           hermes: { availability: { status: 'unavailable', reason: 'Not installed' } },
-          towa: { availability: { status: 'unavailable', reason: 'Not installed' } },
           'claude-code': {
             availability: { status: 'login-required', reason: 'Log in' },
             login: {

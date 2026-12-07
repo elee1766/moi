@@ -8,14 +8,14 @@ type WorkspaceAgentIconsProps = {
 }
 
 export function WorkspaceAgentIcons({ harnesses }: WorkspaceAgentIconsProps) {
-  const label = harnesses.map(harness => harnessLabel[harness]).join(', ')
+  const label = harnesses.map(harness => harnessLabel(harness)).join(', ')
 
   return (
     <span role="img" aria-label={label} className="inline-flex shrink-0 items-center -space-x-0.5">
       {harnesses.map(harness => (
         <img
           key={harness}
-          src={harnessIcon[harness]}
+          src={harnessIcon(harness)}
           alt=""
           className="size-4 shrink-0 rounded-full bg-muted ring-2 ring-muted"
         />

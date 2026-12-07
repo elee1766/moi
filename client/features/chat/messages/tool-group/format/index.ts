@@ -7,7 +7,7 @@ import { claudeFormatter } from './claude'
 import { codexFormatter } from './codex'
 import { hermesFormatter } from './hermes'
 import { openclawFormatter } from './openclaw'
-import { towaFormatter } from './towa'
+import { acpFormatter } from './acp'
 import { makeShortenPaths, type ToolFormatter } from './shared'
 
 export { formatDuration } from './shared'
@@ -18,7 +18,7 @@ const FORMATTERS: Record<NonNullable<ToolCall['provider']>, ToolFormatter> = {
   openclaw: openclawFormatter,
   codex: codexFormatter,
   hermes: hermesFormatter,
-  towa: towaFormatter
+  acp: acpFormatter
 }
 
 // Calls persisted before the provider field existed carry none — they came

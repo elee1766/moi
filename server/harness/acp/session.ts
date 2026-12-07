@@ -69,7 +69,8 @@ export type AcpProviderConfig = {
   // Session mode that disables approval prompts, matching moi's
   // bypass-permissions trust model. Applied to every new and resumed session.
   noPromptModeId?: string
-  // Does the backend send images as base64 content blocks?
+  // Does the backend take images as base64 content blocks? Unset reads the
+  // agent's `promptCapabilities.image` from initialize.
   supportsImages?: boolean
   // How the backend's model state becomes picker rows. ACP says nothing about
   // how `name`/`description` are formatted, so a backend that packs extra
@@ -580,14 +581,15 @@ export async function sendAcpMessage(
     context?: MoiContext
   }
 ): Promise<void> {
-  if (config.supportsImages === false) {
+  const images = config.supportsImages ?? (await agentTakesImages(config, input))
+  if (!images) {
     await materializeAttachmentPaths(input.workspaceId, input.attachments)
   }
   const prepared = prepareAttachmentMessage(
     input.workspaceId,
     input.content,
     input.attachments,
-    config.supportsImages !== false
+    images
   )
   if (!prepared.text) return
   const blocks = buildPrompt(prepared)
@@ -696,6 +698,17 @@ export async function sendAcpMessage(
     return
   }
   await runPrompt(config, rec, blocks)
+}
+
+// Starting the agent fails again inside the send, where the error reaches the
+// chat, so a failure here only picks the image default.
+async function agentTakesImages(config: AcpProviderConfig, ctx: AcpSpawnContext): Promise<boolean> {
+  try {
+    const client = await getAcpClient(await config.spawn(ctx))
+    return client.initializeResult?.agentCapabilities?.promptCapabilities?.image === true
+  } catch {
+    return true
+  }
 }
 
 // Model switches rebuild the agent on some backends; providers that need a

@@ -24,7 +24,7 @@ export function WorkspaceLoginState({
       onConnected={onConnected}
       connectedContent={
         <WorkspaceAccessState
-          name={harnessLabel[harness]}
+          name={harnessLabel(harness)}
           reason={reason}
           checking={checking}
           onRecheck={onRecheck}

@@ -28,7 +28,7 @@ function ChooseAgent({ onSelect }: ChooseAgentProps) {
     return <OnboardingStatus error={installed.error ?? undefined} onRetry={() => retry.mutate()} />
   const options = (['claude-code', 'codex'] as const).map(harness => ({
     harness,
-    description: harnessDescription[harness],
+    description: harnessDescription(harness),
     disabled: !canInstall && installed.data[harness].availability.status === 'unavailable',
     disabledReason:
       canInstall || installed.data[harness].availability.status !== 'unavailable'
