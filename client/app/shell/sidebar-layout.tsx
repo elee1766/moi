@@ -1,26 +1,17 @@
 import { type ReactNode } from 'react'
 
-import { IconPlus, IconSandbox, IconSmartHome } from '@tabler/icons-react'
-import { useQueryClient } from '@tanstack/react-query'
+import { IconPlus, IconSmartHome } from '@tabler/icons-react'
 import { Link, useLocation } from 'wouter'
 
 import { homePath, useAppConfig } from '@/client/api/app-config'
-import {
-  useReorderWorkspaces,
-  useWorkspaceMetadata,
-  useWorkspaces
-} from '@/client/features/home/api'
-import { BROWSER_TAB_ID } from '@/client/lib/browser-tab-id'
+import { useReorderWorkspaces, useWorkspaces } from '@/client/features/home/api'
 import {
   UpdateButton as UpdateButtonComponent,
   useUpdateControl
 } from '@/client/features/update/update-control'
-import { workspaceKeys } from '@/client/api/workspace-keys'
-import { useClientEvent } from '@/client/runtime/use-client-events'
 import { CreateWorkspaceDialog } from '@/client/features/workspace/add/create-workspace-dialog'
 import { useAccount } from '@/client/features/account/account-provider'
 import { AccountMenu } from '@/client/features/account/account-menu'
-import { DemoDialog } from '@/client/features/demo/demo-dialog'
 import { ReorderableList } from '@/client/components/shared/reorderable-list'
 import type { ReorderableRenderState } from '@/client/components/shared/reorderable-list'
 import { WorkspaceIcon } from '@/client/components/shared/workspace-icon'
@@ -52,22 +43,7 @@ type SidebarLayoutProps = {
 // App shell: a slim icon rail beside the page content. The page owns the panel's
 // header and body.
 export function SidebarLayout({ children, showWorkspaces = true }: SidebarLayoutProps) {
-  const { data: entries } = useWorkspaces()
-  const workspaces = useWorkspaceMetadata(entries ?? [])
-
-  // Identity, theme, and registry changes can all alter a workspace's sidebar
-  // presentation. Refetch the list so the sidebar reflects them live. Exact:
-  // `workspaceKeys.all` is the
-  // prefix of every workspace query — a prefix invalidation would refetch
-  // transcripts, widgets, and MCP probes in every connected client.
-  const qc = useQueryClient()
-  useClientEvent(e => {
-    if (e.type === 'workspace-config:changed' || e.type === 'workspaces-list:changed') {
-      // Shared config saves update the layout cache; the sidebar list still needs a refetch.
-      if (e.type !== 'workspace-config:changed' && e.origin === BROWSER_TAB_ID) return
-      qc.invalidateQueries({ queryKey: workspaceKeys.all, exact: true })
-    }
-  })
+  const { data: workspaces } = useWorkspaces()
 
   return (
     <div className="flex h-dvh bg-muted transition-colors duration-100 ease-out motion-reduce:transition-none">
@@ -143,26 +119,9 @@ function Sidebar({ workspaces }: SidebarProps) {
           )}
         </nav>
 
-        <div className="flex shrink-0 flex-col items-center gap-4">
+        <div className="flex shrink-0 flex-col items-center gap-4 empty:hidden">
           {environment === 'local' && <UpdateButton />}
-          {demo ? (
-            <Tooltip>
-              <DemoDialog
-                trigger={
-                  <TooltipTrigger
-                    render={
-                      <Button size="icon" aria-label="Set up Moi">
-                        <IconSandbox stroke={1.5} />
-                      </Button>
-                    }
-                  />
-                }
-              />
-              <TooltipContent side="right">Set up Moi</TooltipContent>
-            </Tooltip>
-          ) : (
-            <AccountMenu />
-          )}
+          {!demo && <AccountMenu />}
         </div>
       </aside>
     </TooltipProvider>

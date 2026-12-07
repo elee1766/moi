@@ -1,9 +1,11 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 
 import { jsonRequest, requestJson } from '@/client/api/http'
 import { workspaceKeys } from '@/client/api/workspace-keys'
 import { useUiStore } from '@/client/store/ui'
-import type { DiscoveredWorkspace, WorkspaceEntry, HarnessType } from '@/lib/types'
+import type { WorkspaceSuggestion, WorkspaceEntry, HarnessType } from '@/lib/types'
+import { workspaceApiBase, type RemoteWorkspaceTarget } from '@/lib/workspace-config'
+import { workspaceInfoOptions } from '../api'
 
 export function upsertWorkspaceEntry(
   entries: WorkspaceEntry[] | undefined,
@@ -26,7 +28,7 @@ export function useImportWorkspace() {
       queryClient.setQueryData<WorkspaceEntry[]>(workspaceKeys.all, previous =>
         upsertWorkspaceEntry(previous, entry)
       )
-      queryClient.setQueryData<DiscoveredWorkspace[]>(workspaceKeys.discover, previous =>
+      queryClient.setQueryData<WorkspaceSuggestion[]>(workspaceKeys.suggestions, previous =>
         (previous ?? []).filter(item => item.path !== input.path)
       )
     }
@@ -58,4 +60,28 @@ export function useCreateWorkspace() {
       )
     }
   })
+}
+
+export async function openRemoteWorkspace(
+  client: QueryClient,
+  remote: RemoteWorkspaceTarget,
+  harness?: HarnessType
+) {
+  const owner = await client.fetchQuery({
+    ...workspaceInfoOptions(workspaceApiBase(remote.workspace_id, remote.user_id)),
+    staleTime: 0
+  })
+  if (owner.isRemote) throw new Error('The owner address points to another remote reference')
+  const entry = await requestJson<WorkspaceEntry>(
+    '/api/workspaces',
+    jsonRequest('POST', { remote, harness }),
+    'Could not open shared workspace'
+  )
+  await client.cancelQueries({ queryKey: workspaceKeys.all, exact: true })
+  client.setQueryData<WorkspaceEntry[]>(
+    workspaceKeys.all,
+    entries => entries && upsertWorkspaceEntry(entries, entry)
+  )
+  void client.invalidateQueries({ queryKey: workspaceKeys.all, exact: true })
+  return entry
 }

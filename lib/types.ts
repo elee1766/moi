@@ -185,7 +185,14 @@ export type DrawingPurpose = 'annotation' | 'sketch'
 // Host-stamped ID of the applet or workspace tab that created the attachment.
 export type AttachmentOrigin = { source: string }
 
-export type TextAttachment = Partial<AttachmentOrigin> & { label: string; text: string }
+export const attachmentIconIds = ['default', 'layout-grid-add', 'scribble'] as const
+export type AttachmentIconId = (typeof attachmentIconIds)[number]
+
+export type TextAttachment = Partial<AttachmentOrigin> & {
+  label: string
+  text: string
+  icon?: AttachmentIconId
+}
 
 type FileAttachment = Partial<AttachmentOrigin> & {
   mediaType: string
@@ -518,6 +525,7 @@ export type McpServer = {
 }
 
 export type WorkspaceEntry = {
+  preview?: WorkspacePreview
   // Derived from .moi/.workspace.json; not persisted in workspaces.json.
   remote?: RemoteWorkspaceTarget
   id: string
@@ -542,9 +550,11 @@ export type WorkspaceEntry = {
   agentId?: string
   isDefault?: boolean
   lastRunAt?: string
+  // Set while the workspace is in trash. Only trash listings carry such entries.
+  trashedAt?: string
 }
 
-export type DiscoveredWorkspace = {
+export type WorkspaceSuggestion = {
   path: string
   displayPath?: string
   // Deduplicated in canonical provider order; empty for folders without agent history.
@@ -637,7 +647,9 @@ export type WorkspaceLayoutPatch = Partial<Pick<WorkspaceLayout, 'widgetGrid' | 
 type WorkspaceRouting = { apiBase: string; cwd: string }
 type WorkspaceMetadata = { name: string; harness?: HarnessType; agentId?: string }
 export type WorkspaceInfoResponse =
-  | (WorkspaceLayout & WorkspaceRouting & WorkspaceMetadata & { isRemote: false })
+  | (WorkspaceLayout &
+      WorkspaceRouting &
+      WorkspaceMetadata & { isRemote: false; thumbnails?: string[] })
   | (WorkspaceRouting &
       Pick<WorkspaceMetadata, 'harness' | 'agentId'> & {
         version: 2
@@ -688,7 +700,6 @@ export type WorkspacePreview = {
   thumbnails: string[]
   firstUserMessage?: string
   updatedAt?: number
-  theme?: WorkspaceLayout['theme']
 }
 
 // One effective env var, as surfaced by GET /api/workspaces/:id/env. Values are

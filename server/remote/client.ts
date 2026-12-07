@@ -81,9 +81,14 @@ const remoteSchema = z.object({
 const configSchema = z.object({ remote: remoteSchema.optional() })
 type RemoteConfig = { url: string; clientId: string; managed: boolean }
 export type Profile = z.infer<typeof profileSchema>
-export type SharedWorkspace = { id: string; owner: z.infer<typeof humanProfileSchema> }
-export type RemoteStatus = { me: Profile; workspaces: SharedWorkspace[] }
+export type RemoteWorkspace = { id: string; owner: z.infer<typeof humanProfileSchema> }
+export type RemoteStatus = { me: Profile; workspaces: RemoteWorkspace[] }
 const CLOUD_URL = 'https://moi.computer/cloud'
+const LEGACY_ORIGIN = 'https://run.moi.computer'
+
+function canonicalCloudUrl(url: string) {
+  return url.replace(/\/+$/, '') === LEGACY_ORIGIN + '/cloud' ? CLOUD_URL : url
+}
 
 export function resolveRemoteConfig(
   remote: z.infer<typeof remoteSchema>,
@@ -106,7 +111,7 @@ export function resolveRemoteConfig(
     throw new Error('Cloud URL must not contain credentials, a query, or a fragment')
   }
   return {
-    url: url.href.replace(/\/+$/, ''),
+    url: canonicalCloudUrl(url.href.replace(/\/+$/, '')),
     clientId: remote.clientId ?? 'moi-cli',
     managed: remote.managed === true
   }
@@ -178,12 +183,12 @@ export function createRemoteClient(directory: string, broker?: RemoteBroker) {
       value = await Bun.file(authFile).json()
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT')
-        throw new CloudSignInRequired('Sign in with moi remote login to see shared workspaces')
+        throw new CloudSignInRequired('Sign in with moi remote login to see remote workspaces')
       throw new Error('Could not read remote credentials — run moi remote login')
     }
     const parsed = credentialsSchema.safeParse(value)
     if (!parsed.success) throw new Error('Invalid remote credentials — run moi remote login')
-    return parsed.data
+    return { ...parsed.data, url: canonicalCloudUrl(parsed.data.url) }
   }
 
   async function read(config: RemoteConfig): Promise<Credentials> {
@@ -484,7 +489,7 @@ export function createRemoteClient(directory: string, broker?: RemoteBroker) {
   async function activeLogin(): Promise<{ url: string; login?: RemoteLogin }> {
     if (broker && !(await ownLogin())) {
       const info = await broker.info()
-      if (info) return info
+      if (info) return { ...info, url: canonicalCloudUrl(info.url) }
     }
     return loginInfo()
   }
@@ -514,6 +519,7 @@ export function createRemoteClient(directory: string, broker?: RemoteBroker) {
     }
     const url = new URL(value)
     const root = new URL(config.url)
+    if (config.url === CLOUD_URL && url.origin === LEGACY_ORIGIN) url.host = root.host
     const prefix = root.pathname.replace(/\/$/, '')
     const match = new RegExp(
       `^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/(agent-invite|invite)/([A-Za-z0-9_-]{1,240})$`
@@ -599,6 +605,7 @@ export function createRemoteClient(directory: string, broker?: RemoteBroker) {
         if (!saved.success)
           throw new Error('Could not read pending agent keys; credentials were kept')
         pending = saved.data
+        pending.keys.url = canonicalCloudUrl(pending.keys.url)
         if (
           pending.fingerprint !== fingerprint ||
           pending.keys.url !== config.url ||
@@ -659,11 +666,16 @@ export function createRemoteClient(directory: string, broker?: RemoteBroker) {
     )
   }
 
-  /** Read accepted shared workspaces using this machine's configured cloud login.
+  const done = z.object({ success: z.literal(true) })
+  async function clearWorkspaceAccess(workspaceId: string) {
+    return request(cloudRoutes.workspace.path(workspaceId), undefined, done, 'DELETE')
+  }
+
+  /** Read accepted remote workspaces using this machine's configured cloud login.
    * Refreshes credentials automatically; requires no browser or running Moi server.
    */
-  async function fetchSharedWorkspaces(): Promise<SharedWorkspace[]> {
-    return (await request(cloudRoutes.sharedWorkspaces.path(), undefined, workspacesSchema))
+  async function fetchRemoteWorkspaces(): Promise<RemoteWorkspace[]> {
+    return (await request(cloudRoutes.remoteWorkspaces.path(), undefined, workspacesSchema))
       .workspaces
   }
 
@@ -683,11 +695,11 @@ export function createRemoteClient(directory: string, broker?: RemoteBroker) {
   }
 
   async function remoteStatus(): Promise<RemoteStatus> {
-    const [me, shared] = await Promise.all([
+    const [me, { workspaces }] = await Promise.all([
       request(cloudRoutes.me.path(), undefined, profileSchema),
-      request(cloudRoutes.sharedWorkspaces.path(), undefined, workspacesSchema)
+      request(cloudRoutes.remoteWorkspaces.path(), undefined, workspacesSchema)
     ])
-    return { me, workspaces: shared.workspaces }
+    return { me, workspaces }
   }
 
   return {
@@ -697,13 +709,14 @@ export function createRemoteClient(directory: string, broker?: RemoteBroker) {
     send,
     login,
     logout,
-    fetchSharedWorkspaces,
+    fetchRemoteWorkspaces,
     remoteRequest,
     remoteStatus,
     invitations,
     accept,
     renameAgent,
-    leave
+    leave,
+    clearWorkspaceAccess
   }
 }
 
@@ -716,11 +729,12 @@ export const {
   cloudUrl,
   login,
   logout,
-  fetchSharedWorkspaces,
+  fetchRemoteWorkspaces,
   remoteRequest,
   remoteStatus,
   invitations,
   accept,
   renameAgent,
-  leave
+  leave,
+  clearWorkspaceAccess
 } = createRemoteClient(DATA_DIR, ownsDataDir ? undefined : controlBroker)

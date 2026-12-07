@@ -5,21 +5,21 @@ WebSocket handlers, and CLI commands call the same feature modules.
 
 ## Where code belongs
 
-| Location           | Owns                                                                                                                                                                                                          |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `api/`             | Hono HTTP routes, request validation, workspace lookup middleware, and API tests. `index.ts` assembles and defines the main routes; `harnesses.ts` defines login routes.                                      |
-| `cli/commands/`    | One module per top-level CLI command, with its subcommands and private helpers.                                                                                                                               |
-| `cli/`             | Command registration, help, CLI access gates, terminal formatting, control requests, and server launching.                                                                                                    |
-| `workspaces/`      | Workspace discovery and registration, creation/import, `.moi/` scaffolding, shared layout, theme, icons, file previews, and environment settings.                                                             |
-| `sessions/`        | Moi's session metadata, selection and pin state, archiving, ID renames, message attachments, and pending-view chat handoffs. Provider-owned history stays in the harnesses.                                   |
-| `workspace-state/` | Per-workspace `state.json` storage: one writer per workspace, transactions, atomic writes, lock timeout, a revision and a `personal-state:changed` event per change, re-adoption of a removed workspace's id. |
-| `applets/`         | View/widget manifests, source analysis, builds, CSS scoping, typechecking, bundle serving, server-function workers, thumbnails, UI component installation, and the error journal.                             |
-| `scratchpad/`      | Canvas documents, assets, headless drawing, and browser screenshot requests.                                                                                                                                  |
-| `skills/`          | Bundled workspace skill installation, version checks, and updates. These modules manage the copies shipped under `workspace/`.                                                                                |
-| `harness/`         | Provider adapters, transports, sessions, discovery, authentication, and readiness. See [the harness guide](harness/README.md).                                                                                |
-| `collab/`          | Cloud collaboration workers, presence, proxy identity, and the optional collaboration skill.                                                                                                                  |
-| `onboarding/`      | Idea discovery, its prompt and output validation, and workspace creation jobs. HTTP handlers live in [api/onboarding.ts](api/onboarding.ts).                                                                  |
-| `test/`            | Integration tests and existing tests that share fixtures. Other unit tests live beside their modules.                                                                                                         |
+| Location           | Owns                                                                                                                                                                                                        |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `api/`             | Hono HTTP routes, request validation, workspace lookup middleware, and API tests. `index.ts` assembles and defines the main routes; `harnesses.ts` defines login routes.                                    |
+| `cli/commands/`    | One module per top-level CLI command, with its subcommands and private helpers.                                                                                                                             |
+| `cli/`             | Command registration, help, CLI access gates, terminal formatting, control requests, and server launching.                                                                                                  |
+| `workspaces/`      | Workspace suggestions and registration, creation/import, trash and permanent deletion, `.moi/` scaffolding, shared layout, theme, icons, file previews, and environment settings.                           |
+| `sessions/`        | Moi's session metadata, selection and pin state, archiving, ID renames, message attachments, and pending-view chat handoffs. Provider-owned history stays in the harnesses.                                 |
+| `workspace-state/` | Per-workspace `state.json` storage: one writer per workspace, transactions, atomic writes, lock timeout, a revision and a `personal-state:changed` event per change, ID reuse when re-registering a folder. |
+| `applets/`         | View/widget manifests, source analysis, builds, CSS scoping, typechecking, bundle serving, server-function workers, thumbnails, UI component installation, and the error journal.                           |
+| `scratchpad/`      | Canvas documents, assets, headless drawing, and browser screenshot requests.                                                                                                                                |
+| `skills/`          | Bundled workspace skill installation, version checks, and updates. These modules manage the copies shipped under `workspace/`.                                                                              |
+| `harness/`         | Provider adapters, transports, sessions, discovery, authentication, and readiness. See [the harness guide](harness/README.md).                                                                              |
+| `collab/`          | Cloud collaboration workers, presence, proxy identity, and the optional collaboration skill.                                                                                                                |
+| `onboarding/`      | Idea discovery, its prompt and output validation, and workspace creation jobs. HTTP handlers live in [api/onboarding.ts](api/onboarding.ts).                                                                |
+| `test/`            | Integration tests and existing tests that share fixtures. Other unit tests live beside their modules.                                                                                                       |
 
 Use direct module imports such as `workspaces/registry` or `sessions/store`.
 Keep shared helpers in the feature that owns them. A folder does not imply a
@@ -78,7 +78,7 @@ state and navigation always use the visitor's machine.
 | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | Workspace widget layout and theme                                     | `.moi/.workspace.json`, read and written by `workspaces/layout.ts`                                                     |
 | Applet source                                                         | `.moi/views/`, `.moi/widgets/`, and shared workspace source                                                            |
-| Generated bundles and thumbnails                                      | `.moi/.build/` and `.moi/.cache/`; re-creatable                                                                        |
+| Generated bundles and applet thumbnails                               | `.moi/.build/` and `.moi/.cache/`; re-creatable                                                                        |
 | Scratchpad document and image bytes                                   | `.moi/.scratchpad.json` and `.moi/.scratchpad/`; preserve both                                                         |
 | Installation-wide app settings, including `showOnboarding`            | `DATA_DIR/settings.json`, owned by `app-settings.ts`                                                                   |
 | Onboarding discovery results and workspace creation operation records | `DATA_DIR/onboarding/`, owned by [onboarding/jobs.ts](onboarding/jobs.ts)                                              |
@@ -86,6 +86,8 @@ state and navigation always use the visitor's machine.
 | Personal tabs and chat state, including pending views                 | `DATA_DIR/workspaces/<workspace id>/state.json`, stored by `workspace-state/`; session metadata managed by `sessions/` |
 | Workspace environment preferences and secrets                         | `workspaces/env.ts`; metadata in `DATA_DIR`, secrets in the OS keychain or file fallback                               |
 | Provider credentials and conversation history                         | Owned by each provider; see `harness/README.md`                                                                        |
+
+The visitor’s browser stores a remote workspace’s name, icon, and theme in localStorage under its owner-qualified address. Reading the owner’s details loads up to three thumbnails in the background. The images stay in memory for the current page session. After a reload, Home shows the saved details and a plain folder.
 
 The active tab and floating-chat visibility live per workspace in sessionStorage (`moi:workspace-session`). Split/fullscreen mode and panel widths live in localStorage (`moi:ui`).
 

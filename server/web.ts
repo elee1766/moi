@@ -1,5 +1,5 @@
 import { isSpeedMode } from '@/lib/speed-mode'
-import type { UserProfile } from '@/lib/collab/types'
+import type { Profile } from '@/lib/collab/types'
 import { isMessageAttachments } from '@/lib/message-attachments'
 import type { ClientMessage, StatusSnapshotMessage } from '@/lib/types'
 import { isMoiContext } from '@/lib/moi-context'
@@ -25,6 +25,8 @@ import { navigationRelay } from './navigation-relay'
 import { resolveScratchOp } from './scratchpad/relay'
 import { allHarnesses, harnessFor } from './harness/registry'
 import { getWorkspace, listWorkspaces } from './workspaces/registry'
+import { syncRemoteWorkspacesInBackground, startRemoteWorkspaceSync } from './workspaces/remote'
+import { startTrashSweeper } from './workspaces/trash'
 import { failInterruptedViewStarts } from './sessions/view-sessions'
 import { sendWorkspaceMessage } from './sessions/send-message'
 import { prepareWorkspaceStates } from './workspace-state'
@@ -46,7 +48,7 @@ type WsData = {
   workspaceId: string
   workspacePath?: string
   // The collab profile a proxy (Cloudflare Access) verified for the upgrade.
-  verifiedProfile?: UserProfile
+  verifiedProfile?: Profile
   presence?: boolean
 }
 
@@ -243,7 +245,9 @@ export const app = Bun.serve<WsData>({
       if (ws.data.channel === 'events') {
         try {
           const data = JSON.parse(String(message))
-          if (data?.type === 'scratchpad:op-result' && typeof data.opId === 'string') {
+          if (data?.type === 'remote-workspaces:updated') {
+            void syncRemoteWorkspacesInBackground()
+          } else if (data?.type === 'scratchpad:op-result' && typeof data.opId === 'string') {
             resolveScratchOp(data.opId, data.result, data.error)
           } else {
             navigationRelay.receive(ws, data)
@@ -322,6 +326,11 @@ setInterval(() => {
 // deleting an image in the browser (or an upload whose tab died) otherwise
 // leaves its file behind forever. See sweepOrphanAssets.
 startScratchpadSweeper()
+
+// Finish permanent deletions that came due while this machine was stopped, and
+// drop references to workspaces their owners have deleted.
+startTrashSweeper()
+startRemoteWorkspaceSync()
 
 // Under launchd the service log is a plain file nothing rotates — bound it
 // here. No-op outside the macOS service context.

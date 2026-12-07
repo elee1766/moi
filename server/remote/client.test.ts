@@ -148,7 +148,7 @@ test('recovers an abandoned lock before refreshing', async () => {
 test('fresh tokens use no mutation lock and the server helper makes one request', async () => {
   await credentials(Date.now() / 1000 + 3600)
   await mkdir(join(directory, 'remote-auth.json.lock'))
-  expect((await client.fetchSharedWorkspaces())[0]?.id).toBe('w1')
+  expect((await client.fetchRemoteWorkspaces())[0]?.id).toBe('w1')
   expect(requests).toBe(1)
   expect(refreshes).toBe(0)
 })
@@ -243,7 +243,7 @@ test('invalid token responses do not expose secrets or replace saved credentials
 test('redirects are not followed with credentials', async () => {
   await credentials(Date.now() / 1000 + 3600)
   responseMode = 'redirect'
-  await expect(client.fetchSharedWorkspaces()).rejects.toThrow()
+  await expect(client.fetchRemoteWorkspaces()).rejects.toThrow()
   expect(requests).toBe(1)
 })
 
@@ -266,6 +266,22 @@ test('validates and normalizes the configured Cloud URL', () => {
   ]) {
     expect(() => resolveRemoteConfig({ url })).toThrow()
   }
+})
+
+test('uses a saved legacy login on the canonical Cloud only', async () => {
+  const legacy = 'https://run.moi.computer/cloud'
+  const canonical = 'https://moi.computer/cloud'
+  await credentials()
+  await Bun.write(
+    join(directory, 'remote-auth.json'),
+    JSON.stringify({ ...(await stored()), url: legacy })
+  )
+  for (const url of [legacy + '/', canonical]) {
+    await config({ url })
+    expect(await client.loginInfo()).toEqual({ url: canonical, login: 'human' })
+  }
+  await config()
+  await expect(client.loginInfo()).rejects.toThrow('Your saved login is not valid')
 })
 
 test('source runs require an explicit Cloud URL', async () => {

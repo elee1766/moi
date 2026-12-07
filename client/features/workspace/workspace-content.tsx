@@ -1,3 +1,5 @@
+import { labelFromSlug } from '@/lib/slug'
+import { stageTextAttachment } from '@/client/features/chat/composer/attachments/draft-attachments'
 import { useFloatingChatOpen } from './workspace-preferences'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 
@@ -12,6 +14,7 @@ import { ChatPanel } from '@/client/features/chat/chat-panel'
 import { ChatPopup } from '@/client/features/chat/chat-popup'
 import { ThemePanel } from '@/client/features/workspace/theme-panel'
 import { Overview } from '@/client/features/overview/overview'
+import { DemoBanner } from '@/client/features/demo/demo-banner'
 import { useAppConfig } from '@/client/api/app-config'
 import { WorkspaceSharingMenu } from '@/client/features/collab'
 import { PanelHeader } from '@/client/components/shared/panel-header'
@@ -33,6 +36,8 @@ import { useViewDrafts } from '@/client/features/views/use-view-drafts'
 import { useWorkspaceComposerState } from '@/client/features/chat/composer/use-workspace-composer-state'
 import { resolveWorkspaceTheme } from '@/lib/themes'
 import {
+  attachmentKey,
+  liveStore,
   hasRunningWorkspaceActivity,
   isSessionRunning,
   useLive
@@ -42,20 +47,26 @@ import { WorkspaceMenu } from '@/client/features/workspace/workspace-menu'
 import { effectiveOpenTabs, tabAvailable } from '@/client/features/workspace/tab-resolution'
 import { useWorkspaceNavigation } from '@/client/features/workspace/use-workspace-navigation'
 import { useWorkspaceEvent } from '@/client/runtime/use-client-events'
-import { useUiStore } from '@/client/store/ui'
 import {
   type CreateWorkspaceTabItem,
   type WorkspaceTabItem,
   WorkspaceTabs
 } from '@/client/features/workspace/workspace-tabs'
 import { isDefaultWidget } from '@/lib/default-widgets'
-import { composerDraftKey, draftSessionId } from '@/lib/session-drafts'
+import { draftSessionId } from '@/lib/session-drafts'
 import type { CompiledView, PendingView, ViewInfo, WidgetInfo, WorkspaceTabId } from '@/lib/types'
 import { viewIdFromTab, viewTabId } from '@/lib/workspace-tabs'
 
 import { WorkspaceFrame, useWorkspaceFrame } from './workspace-frame'
 import { WorkspacePane } from './workspace-pane'
 import { UnavailablePage } from './unavailable-page'
+
+const newWidgetAttachment = {
+  source: 'overview:new-widget',
+  label: 'New widget',
+  icon: 'layout-grid-add',
+  text: 'Create a new widget for this workspace’s overview.'
+} as const
 
 const Scratchpad = lazy(() =>
   import('@/client/features/scratchpad/scratchpad').then(module => ({
@@ -112,7 +123,7 @@ function tabItemFor(
 }
 
 export function WorkspaceContent({ widgets, views: allViews }: WorkspaceContentProps) {
-  const { environment } = useAppConfig()
+  const { demo, environment } = useAppConfig()
   const { layout, workspaceId, name } = useWorkspaceLayoutCtx()
   const theme = resolveWorkspaceTheme(layout.theme)
   const viewActions = useViewActions()
@@ -305,12 +316,7 @@ export function WorkspaceContent({ widgets, views: allViews }: WorkspaceContentP
     setTabs({ open, active: tabsState.active })
   }
 
-  const openChat = (intent?: string) => {
-    if (intent !== undefined) {
-      useUiStore
-        .getState()
-        .setComposerDraft(composerDraftKey(workspaceId, composerSessionId), intent)
-    }
+  const openChat = () => {
     if (mode === 'fullscreen') {
       setFloatingChatOpen(true)
       if (floatingChatOpen) {
@@ -330,7 +336,21 @@ export function WorkspaceContent({ widgets, views: allViews }: WorkspaceContentP
   const onCreateView = createView
   const onCreateWidget = () => {
     selectSession(null)
-    openChat('Create widget')
+    const targetSession = pinnedSessionId ?? draftSessionId('overview')
+    const attachments = liveStore.getState().attachments[attachmentKey(workspaceId, targetSession)]
+    if (!attachments?.some(item => item.source === newWidgetAttachment.source)) {
+      stageTextAttachment({ workspaceId, sessionId: targetSession }, newWidgetAttachment)
+    }
+    openChat()
+  }
+
+  function editWidget(id: string) {
+    const label = labelFromSlug(id)
+    stageTextAttachment(
+      { workspaceId, sessionId: composerSessionId },
+      { label, source: `widget:${id}`, text: `Selected Overview widget: widgets/${id}` }
+    )
+    openChat()
   }
 
   const createItems: CreateWorkspaceTabItem[] = [
@@ -443,6 +463,7 @@ export function WorkspaceContent({ widgets, views: allViews }: WorkspaceContentP
               views={allViews}
               onOpenView={viewId => openTab(viewTabId(viewId))}
               onCreateView={onCreateView}
+              onEditWidget={editWidget}
               onCreateWidget={onCreateWidget}
             />
           ) : activeTab === 'scratchpad' ? (
@@ -507,7 +528,7 @@ export function WorkspaceContent({ widgets, views: allViews }: WorkspaceContentP
       </div>
 
       <PanelHeader>
-        <div className="flex min-w-0 flex-1 items-center gap-4">
+        <div className="relative flex min-w-0 flex-1 items-center gap-4">
           <WorkspaceMenu onOpenTheme={() => setWidgetMode('theming')} />
           <WorkspaceTabs
             tabs={tabItems}
@@ -518,13 +539,17 @@ export function WorkspaceContent({ widgets, views: allViews }: WorkspaceContentP
             onReorder={reorderTabs}
           />
         </div>
-        {environment === 'cloud' && (
-          <WorkspaceSharingMenu
-            workspaceName={name?.trim() || undefined}
-            workspaceId={workspaceId}
-            describeTab={tab => tabItemFor(tab, allViews, false, () => false)}
-            onOpenTab={openTab}
-          />
+        {demo ? (
+          <DemoBanner />
+        ) : (
+          environment === 'cloud' && (
+            <WorkspaceSharingMenu
+              workspaceName={name?.trim() || undefined}
+              workspaceId={workspaceId}
+              describeTab={tab => tabItemFor(tab, allViews, false, () => false)}
+              onOpenTab={openTab}
+            />
+          )
         )}
       </PanelHeader>
     </WorkspacePane>

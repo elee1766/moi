@@ -1,10 +1,13 @@
+import { workspaceInfoOptions } from '../workspace/api'
+import { workspaceApiBase } from '@/lib/workspace-config'
+import { getCachedWorkspaceState } from '@/client/features/workspace/workspace-state'
 import { useWorkspaceLayoutCtx } from '@/client/features/workspace/workspace-layout-context'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { jsonRequest, requestJson, requestVoid } from '@/client/api/http'
 import { WORKSPACE_RESOURCE_OPTIONS } from '@/client/api/query-options'
 import { workspaceKeys } from '@/client/api/workspace-keys'
-import type { AppletThumbnail, AppletThumbnailBatch } from '@/lib/types'
+import type { AppletKind, AppletThumbnail, AppletThumbnailBatch } from '@/lib/types'
 
 // Freshness records only — image bytes stay server-side (`.moi/.cache`) and
 // reach the UI as plain <img> URLs.
@@ -20,7 +23,7 @@ export function useAppletThumbnailRecords(workspaceId: string) {
 }
 
 export function useSaveAppletThumbnails(workspaceId: string) {
-  const { apiBase } = useWorkspaceLayoutCtx()
+  const { apiBase, isRemote } = useWorkspaceLayoutCtx()
   const queryClient = useQueryClient()
 
   return useMutation<void, Error, AppletThumbnailBatch>({
@@ -30,9 +33,41 @@ export function useSaveAppletThumbnails(workspaceId: string) {
         jsonRequest('PUT', input),
         'Failed to save applet thumbnails'
       ),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: workspaceKeys.appletThumbnails(workspaceId) })
-      queryClient.invalidateQueries({ queryKey: workspaceKeys.previews })
+    onSuccess: async () => {
+      void queryClient.invalidateQueries({ queryKey: workspaceKeys.appletThumbnails(workspaceId) })
+      if (!isRemote)
+        return queryClient.invalidateQueries({ queryKey: workspaceKeys.all, exact: true })
+      const info = { ...workspaceInfoOptions(apiBase), staleTime: 0 }
+      // A read already in flight may predate this capture.
+      if (queryClient.isFetching({ queryKey: info.queryKey, exact: true }))
+        await queryClient.prefetchQuery(info)
+      await queryClient.prefetchQuery(info)
     }
+  })
+}
+
+// Pending views belong to the visitor. Compiled views and widgets belong to the owner.
+export function useAppletUrl(kind: AppletKind) {
+  const { workspaceId, apiBase } = useWorkspaceLayoutCtx()
+  const client = useQueryClient()
+  return (id: string) => {
+    const pending =
+      kind === 'view' && getCachedWorkspaceState(client, workspaceId)?.pendingViews[id]
+    const base = pending ? workspaceApiBase(workspaceId) : apiBase
+    return `${base}/${kind}s/${encodeURIComponent(id)}`
+  }
+}
+
+export function useDeleteApplet(kind: AppletKind) {
+  const { workspaceId } = useWorkspaceLayoutCtx()
+  const client = useQueryClient()
+  const url = useAppletUrl(kind)
+  return useMutation({
+    mutationFn: (id: string) =>
+      requestVoid(url(id), { method: 'DELETE' }, `Couldn’t delete ${kind}`),
+    onSuccess: () =>
+      client.invalidateQueries({
+        queryKey: workspaceKeys[kind === 'widget' ? 'widgets' : 'views'](workspaceId)
+      })
   })
 }

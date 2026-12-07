@@ -1,9 +1,8 @@
 import { recordGatewayActivity } from '../collab/agent-activity'
-import { openSharedWorkspace } from '../workspaces/shared'
+import { leaveRemoteWorkspace, syncRemoteWorkspaces } from '../workspaces/remote'
 import { executeScratchOp } from '../scratchpad/executor'
 import type { ScratchOp, WorkspaceInfoResponse } from '@/lib/types'
 import { workspaceApiBase, parseRemoteWorkspaceTarget } from '@/lib/workspace-config'
-import { loadWorkspaceFileConfig } from '../workspaces/layout'
 import { resolveWorkspaceEnv } from '../workspaces/env'
 import { changeWorkspaceHarness } from '../workspaces/change-harness'
 import { HarnessTransitionError, reserveWorkspaceOperation } from '../workspaces/harness-transition'
@@ -12,8 +11,9 @@ import type { SpeedMode } from '@/lib/types'
 import { isSpeedMode } from '@/lib/speed-mode'
 import { isMessageAttachments } from '@/lib/message-attachments'
 import { Hono } from 'hono'
+import { workspaceThemeSchema } from '@/lib/workspace-theme-schema'
+import { listActivityPreview } from '../workspaces/list-activity-preview'
 import { z } from 'zod'
-import { AGENT_THEMES, COLOR_THEMES, FONT_THEMES, RADIUS_THEMES } from '@/lib/themes'
 import { serveStatic } from 'hono/bun'
 import { createMiddleware } from 'hono/factory'
 import { existsSync } from 'node:fs'
@@ -34,7 +34,6 @@ import type {
 import { isWorkspaceTabId } from '@/lib/workspace-tabs'
 
 import { proxyUserState } from '../collab/cloudflare-access'
-import { collabManager } from '../collab/manager'
 import { harnessStore } from '../harness/auth'
 import { harnesses } from './harnesses'
 import { clientAppConfig, createdWorkspacesRoot, getAppConfig } from '../app-config'
@@ -45,7 +44,13 @@ import { applyEnvChanged } from '../workspaces/env-apply'
 import { publishEvent } from '../events'
 import { callFunction, parseFunctionPath } from '../applets/functions'
 import { processIcon } from '../workspaces/icon'
-import { getWorkspacePreview, mergeLayoutForSave, updateLayout } from '../workspaces/layout'
+import {
+  getWorkspacePreview,
+  homeThumbnailPaths,
+  loadWorkspaceFileConfig,
+  mergeLayoutForSave,
+  updateLayout
+} from '../workspaces/layout'
 import {
   getAppletThumbnailRecords,
   isValidAppletId,
@@ -56,13 +61,16 @@ import { getClientFrameLog, getWireLog } from '../harness/debug'
 import { loginShellPath } from '../harness/shell-path'
 import { allHarnesses, harnessFor, isHarnessType } from '../harness/registry'
 import {
-  discoverWorkspaces,
+  createWorkspaceDirectory,
+  listWorkspaceSuggestions,
   getWorkspace,
   listWorkspaces,
   registerWorkspace,
-  removeWorkspace,
+  listTrashedWorkspaces,
+  unregisterWorkspace,
   reorderWorkspaces
 } from '../workspaces/registry'
+import { changeWorkspaceTrash, stopWorkspaceActivity } from '../workspaces/trash'
 import { loadScratchpadDoc, saveScratchpadDoc } from '../scratchpad/document'
 import { MAX_ASSET_BYTES, scratchpadAssetFile, storeScratchpadAsset } from '../scratchpad/assets'
 import {
@@ -84,12 +92,10 @@ import { MAX_UPLOAD_BYTES, addUpload, addWorkspaceFileUpload, getUpload } from '
 import { requiredEnvFor } from '../workspaces/required-env'
 import {
   deleteView,
-  listCompiledViews,
   getWorkspaceViews,
   listViews,
   serveView,
-  updateViewTitle,
-  ViewMutationError
+  updateViewTitle
 } from '../applets/views'
 import {
   createPendingView,
@@ -99,9 +105,10 @@ import {
   PendingViewError
 } from '../sessions/pending-views'
 import { submitView, ViewStartupError } from '../sessions/view-sessions'
-import { listWidgets, serveWidget } from '../applets/widgets'
+import { AppletMutationError } from '../applets/applet-source'
+import { deleteWidget, listWidgets, serveWidget } from '../applets/widgets'
 import { getWorkspaceConfig, setWorkspaceConfig } from '../workspaces/config'
-import { createWorkspaceDirectory, provisionWorkspace } from '../workspaces/init'
+import { provisionWorkspace } from '../workspaces/init'
 import { validateWorkspaceName } from '@/lib/workspace-name'
 import { resolveWorkspaceImportMetadata } from '../workspaces/import'
 import type { WorkspaceImportMetadata } from '../workspaces/import'
@@ -213,6 +220,16 @@ one.patch('/harness', workspaceAccess('personal', { reserveOperation: false }), 
 })
 
 one.get('/widgets', ownerWorkspace, c => listWidgets(c.get('ws').path))
+one.delete('/widgets/:widgetId', ownerWorkspace, async c => {
+  const ws = c.get('ws')
+  try {
+    await deleteWidget(publishEvent, ws, c.req.param('widgetId'))
+    return c.body(null, 204)
+  } catch (error) {
+    if (error instanceof AppletMutationError) return c.text(error.message, error.status)
+    throw error
+  }
+})
 
 // Widget bundle: the compiled ESM for one widget, dynamically imported by the
 // client (useWidget). Sits beside the GET .../widgets list above — the exact
@@ -266,7 +283,7 @@ one.patch('/views/:viewId', personalWorkspace, async c => {
   try {
     return c.json(await updateViewTitle(publishEvent, ws.id, ws.path, c.req.param('viewId'), title))
   } catch (error) {
-    if (error instanceof ViewMutationError || error instanceof PendingViewError)
+    if (error instanceof AppletMutationError || error instanceof PendingViewError)
       return c.text(error.message, error.status)
     throw error
   }
@@ -288,7 +305,7 @@ one.delete('/views/:viewId', personalWorkspace, async c => {
     else await deleteView(publishEvent, ws, viewId)
     return c.body(null, 204)
   } catch (error) {
-    if (error instanceof ViewMutationError || error instanceof PendingViewError)
+    if (error instanceof AppletMutationError || error instanceof PendingViewError)
       return c.text(error.message, error.status)
     throw error
   }
@@ -938,6 +955,7 @@ one.get('/', personalWorkspace, async c => {
   const layout = config
   return c.json({
     ...layout,
+    thumbnails: await homeThumbnailPaths(ws.path, layout).catch(() => undefined),
     apiBase: workspaceApiBase(ws.id),
     isRemote: false,
     // Resolved display name: the settings override, or the folder name.
@@ -995,20 +1013,9 @@ one.put('/applet-thumbnails', ownerWorkspace, async c => {
   return c.body(null, 204)
 })
 
-function themePreset<T extends string>(presets: Record<T, unknown>) {
-  return z.custom<T>(value => typeof value === 'string' && Object.hasOwn(presets, value))
-}
-
 const layoutPatchSchema = z
   .strictObject({
-    theme: z
-      .strictObject({
-        font: themePreset(FONT_THEMES),
-        color: themePreset(COLOR_THEMES),
-        radius: themePreset(RADIUS_THEMES),
-        agent: themePreset(AGENT_THEMES)
-      })
-      .optional(),
+    theme: workspaceThemeSchema.optional(),
     widgetGrid: z
       .array(
         z.object({
@@ -1046,11 +1053,22 @@ one.put('/', personalWorkspace, async c => {
 
 one.delete('/', personalWorkspace, async c => {
   const ws = c.get('ws')
-  if (ws.remote) return c.text('Leaving remote workspaces is not available yet', 403)
-  const ok = await removeWorkspace(ws.id)
+  if (ws.remote) {
+    try {
+      await leaveRemoteWorkspace(ws.id, ws.remote)
+    } catch (error) {
+      return c.text(error instanceof Error ? error.message : 'Could not leave workspace', 503)
+    }
+    return c.body(null, 204)
+  }
+  if (getAppConfig().environment === 'cloud') {
+    if ((await changeWorkspaceTrash(ws.id, true)).status !== 'updated')
+      return c.text('Workspace not found', 404)
+    return c.body(null, 204)
+  }
+  const ok = await unregisterWorkspace(ws.id)
   if (!ok) return c.text('Workspace not found', 404)
-  harnessFor(ws).stopWorkspace?.(ws.path)
-  await collabManager.stopWorkspace(ws.path)
+  await stopWorkspaceActivity(ws)
   return c.body(null, 204)
 })
 
@@ -1065,18 +1083,20 @@ function visibleWorkspaces(entries: WorkspaceEntry[]) {
 async function mergeWorkspaceList(entries: WorkspaceEntry[]) {
   return Promise.all(
     entries.map(async e => {
-      const layout = await loadWorkspaceFileConfig(e.path).catch(() => null)
+      const layout = e.remote
+        ? { remote: e.remote }
+        : await loadWorkspaceFileConfig(e.path).catch(() => null)
       if (!layout) return e
-      if (layout.remote) {
-        return { ...e, remote: layout.remote, name: layout.remote.workspace_id }
-      }
-
-      return {
-        ...e,
-        name: layout.name ?? e.name,
-        icon: layout.icon,
-        theme: layout.theme
-      }
+      if (layout.remote)
+        return { ...e, remote: layout.remote, name: undefined, icon: undefined, theme: undefined }
+      const row = { ...e, name: layout.name ?? e.name, icon: layout.icon, theme: layout.theme }
+      if (e.trashedAt) return row
+      const preview = await getWorkspacePreview(e.path, {
+        layout,
+        getHarnessPreview: includeMessage => listActivityPreview(e, includeMessage),
+        apiBase: workspaceApiBase(e.id)
+      })
+      return { ...row, preview }
     })
   )
 }
@@ -1094,10 +1114,13 @@ workspaces.put('/order', async c => {
     return c.text('Expected { ids: string[] }', 400)
   }
   try {
-    // Hidden remote references keep their place after the visible ones.
-    const all = await listWorkspaces()
-    const visible = new Set(visibleWorkspaces(all).map(entry => entry.id))
-    const hiddenIds = all.filter(entry => !visible.has(entry.id)).map(entry => entry.id)
+    // Workspaces the client does not list keep their place after the listed
+    // ones: remote references in standalone Moi, and references to shares the
+    // person has left.
+    const listed = new Set<string>(body.ids)
+    const hiddenIds = (await listWorkspaces())
+      .filter(entry => !listed.has(entry.id))
+      .map(entry => entry.id)
     const entries = await reorderWorkspaces([...body.ids, ...hiddenIds])
     // List-only change: a narrow event so clients refetch just the sidebar
     // list, not every per-workspace query (`workspace-config:changed` also triggers
@@ -1121,7 +1144,7 @@ workspaces.post('/', async c => {
   const body = await c.req.json().catch(() => null)
   if (body && typeof body === 'object' && 'remote' in body) {
     if (getAppConfig().environment !== 'cloud')
-      return c.text('Shared workspaces require Cloud mode', 403)
+      return c.text('Remote workspaces require Cloud mode', 403)
     if (Object.keys(body).some(key => key !== 'remote' && key !== 'harness'))
       return c.text('Remote registration expects only remote and harness', 400)
     let remote
@@ -1140,7 +1163,8 @@ workspaces.post('/', async c => {
       if (availability.status !== 'available') return c.text(availability.reason, 400)
     }
     try {
-      return c.json(await openSharedWorkspace(remote, requested), 201)
+      const entry = await syncRemoteWorkspaces(remote, requested)
+      return entry ? c.json(entry, 201) : c.text('Workspace is not shared with this account', 404)
     } catch (error) {
       return c.text(error instanceof Error ? error.message : 'Could not open shared workspace', 503)
     }
@@ -1175,33 +1199,26 @@ workspaces.post('/', async c => {
   return c.json((await mergeWorkspaceList([entry]))[0], 201)
 })
 
-workspaces.get('/discover', async c => c.json(await discoverWorkspaces()))
+workspaces.get('/suggestions', async c => c.json(await listWorkspaceSuggestions()))
 
-// Home-card previews for every workspace in one request, keyed by id, so the
-// home page fetches them beside the list instead of one per card after it.
-workspaces.get('/previews', async c => {
-  const entries = await listWorkspaces()
-  const previews = await Promise.all(
-    entries.map(async ws => {
-      // A remote reference has no local content to preview.
-      if (ws.remote) return [ws.id, { thumbnails: [] }] as const
-      const views = await listCompiledViews(ws.path).catch(() => [])
-      const preview = await getWorkspacePreview(ws.path, {
-        getHarnessPreview: includeFirstUserMessage =>
-          harnessFor(ws).workspacePreview(ws, includeFirstUserMessage),
-        viewIds: views.map(view => view.id),
-        // Capture time in base36 keeps the versioned segment short and URL-safe.
-        thumbnailUrl: (kind, id, capturedAt) =>
-          `/api/workspaces/${ws.id}/applet-thumbnails/${kind}/${id}:${Date.parse(capturedAt).toString(36)}`
-      })
-      return [ws.id, preview] as const
-    })
-  )
-  return c.json(Object.fromEntries(previews))
+// Standalone Moi unregisters the workspace and keeps its folder. Only cloud owners have trash.
+workspaces.get('/trash', async c => {
+  if (getAppConfig().environment !== 'cloud') return c.json([])
+  return c.json(await mergeWorkspaceList(await listTrashedWorkspaces()))
+})
+
+workspaces.post('/trash/:id/restore', async c => {
+  if (getAppConfig().environment !== 'cloud') return c.text('Workspace not found', 404)
+  const result = await changeWorkspaceTrash(c.req.param('id'), false)
+  if (result.status !== 'updated')
+    return result.status === 'missing'
+      ? c.text('Workspace not found', 404)
+      : c.text('This workspace can no longer be restored', 410)
+  return c.json((await mergeWorkspaceList([result.entry]))[0])
 })
 
 // Backends the create dialog can provision from scratch. OpenClaw workspaces
-// belong to their agents and arrive via discovery.
+// belong to their agents and appear in workspace suggestions.
 const CREATABLE_HARNESSES = new Set<HarnessType>(['claude-code', 'codex'])
 
 async function harnessTypeAvailability(harness: HarnessType): Promise<HarnessAvailability> {
@@ -1219,7 +1236,7 @@ workspaces.post('/create', async c => {
   }
   const harness: HarnessType = requestedHarness
   if (!CREATABLE_HARNESSES.has(harness)) {
-    return c.text('Workspaces of this type arrive through discovery, not creation', 400)
+    return c.text('Add this type of workspace from Suggestions', 400)
   }
   const availability = await harnessTypeAvailability(harness)
   if (availability.status !== 'available') return c.text(availability.reason, 400)
@@ -1242,10 +1259,10 @@ workspaces.post('/create', async c => {
   const entry = await registerWorkspace(path, { id: basename(path), harness, name })
   // Nudge every connected client (the sidebar list) to refetch.
   publishEvent({ type: 'workspaces-list:changed' })
-  return c.json(entry, 201)
+  return c.json((await mergeWorkspaceList([entry]))[0], 201)
 })
 
-// `/:id` is registered after the static `/discover` so the literal path wins.
+// Register workspace IDs after the collection routes.
 workspaces.route('/:id', one)
 
 // ---- top-level API ----------------------------------------------------------
@@ -1333,7 +1350,7 @@ api.patch('/api/settings', async c => {
 
 // Everything else: in production, serve the prebuilt client from `dist/` via
 // Hono's static handler (mime types, traversal-safe, optional precompression).
-// Hashed assets (`/chunk-….js`, `/favicon-….png`, …) are pinned immutable; the
+// Hashed assets (`/chunk-….js`, `/favicon-….svg`, …) are pinned immutable; the
 // unhashed `index.html` is not. Never mounted in dev — the live bundler serves
 // assets via the HTML route before Bun's `fetch` ever delegates here.
 if (prebuilt) {

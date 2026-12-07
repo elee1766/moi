@@ -1,8 +1,9 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
+import { QueryClient } from '@tanstack/react-query'
 
 import type { WorkspaceEntry } from '@/lib/types'
 
-import { upsertWorkspaceEntry } from '@/client/features/workspace/add/api'
+import { openRemoteWorkspace, upsertWorkspaceEntry } from '@/client/features/workspace/add/api'
 
 const existing: WorkspaceEntry = {
   id: 'one',
@@ -45,4 +46,22 @@ describe('upsertWorkspaceEntry', () => {
 
     expect(upsertWorkspaceEntry([existing], imported)).toEqual([imported])
   })
+})
+
+test('registers a remote workspace with the visitor’s chosen agent', async () => {
+  const remote = { user_id: 'owner', workspace_id: 'board' }
+  const entry: WorkspaceEntry = { ...existing, remote, harness: 'codex' }
+  const request = spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json({ isRemote: false }))
+    .mockResolvedValueOnce(Response.json(entry))
+  try {
+    expect(await openRemoteWorkspace(new QueryClient(), remote, 'codex')).toEqual(entry)
+    expect(request.mock.calls[0][0]).toBe('/api/workspaces/owner:board')
+    const [url, init] = request.mock.calls[1]
+    expect(url).toBe('/api/workspaces')
+    expect(init?.method).toBe('POST')
+    expect(JSON.parse(String(init?.body))).toEqual({ remote, harness: 'codex' })
+  } finally {
+    request.mockRestore()
+  }
 })

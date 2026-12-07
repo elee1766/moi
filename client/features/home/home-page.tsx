@@ -1,67 +1,33 @@
+import { WorkspaceSuggestions } from './workspace-suggestions'
 import { WorkspaceInvitations } from './workspace-invitations'
-import { homeWorkspaces, useSharedWorkspaces, type HomeWorkspace } from './shared-workspaces'
-import { useState } from 'react'
+import { WorkspaceTrash } from './workspace-trash'
+import { workspaceDisplayName } from '@/client/features/workspace/workspace-presentation'
+import type { WorkspaceEntry } from '@/lib/types'
 
-import { IconChevronRight, IconEggCracked, IconLoader2, IconPlus } from '@tabler/icons-react'
-import { Link, useLocation } from 'wouter'
+import { IconEggCracked, IconLoader2, IconPlus } from '@tabler/icons-react'
+import { Link } from 'wouter'
 
-import {
-  useDiscoveredWorkspaces,
-  useWorkspacePreview,
-  useWorkspacePreviews,
-  useWorkspaces,
-  useWorkspaceMetadata
-} from './api'
+import { useWorkspaces } from './api'
 import { CreateWorkspaceDialog } from '@/client/features/workspace/add/create-workspace-dialog'
-import { ImportWorkspaceDialog } from '@/client/features/workspace/add/import-workspace-dialog'
-import { DemoDialog } from '@/client/features/demo/demo-dialog'
-import { useWorkspaceImport } from '@/client/features/workspace/add/use-workspace-import'
 import { HomeLogo } from './home-logo'
 import { useAppConfig } from '@/client/api/app-config'
 import { AgentBlobatar } from '@/client/components/shared/agent-blobatar'
 import { WorkspaceIcon } from '@/client/components/shared/workspace-icon'
 import { Button } from '@/client/components/ui/button'
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger
-} from '@/client/components/ui/collapsible'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/client/components/ui/tooltip'
 import { hasRunningWorkspaceActivity, useLive } from '@/client/features/chat/chat-store'
-import { cn } from '@/client/lib/cn'
 import { getWorkspaceThemeStyle, usePreloadWorkspaceFonts } from '@/client/runtime/workspace-theme'
-import { useUiStore } from '@/client/store/ui'
-import {
-  WorkspaceAgentIcons,
-  workspaceDisplayName
-} from '@/client/features/workspace/workspace-presentation'
 import { resolveWorkspaceTheme } from '@/lib/themes'
-import type { DiscoveredWorkspace } from '@/lib/types'
 import { resolveUrl } from '@/lib/navigation'
 
 import { WorkspacePreview } from './workspace-preview'
 
 export function HomePage() {
   usePreloadWorkspaceFonts()
-  const [, navigate] = useLocation()
   const workspacesQuery = useWorkspaces()
-  const sharedQuery = useSharedWorkspaces()
-  useWorkspacePreviews()
-  const discoveredQuery = useDiscoveredWorkspaces()
-  const importFlow = useWorkspaceImport({
-    onSuccess: entry => navigate(`/workspace/${entry.id}`)
-  })
-  const appConfig = useAppConfig()
-  const [promoDialogOpen, setPromoDialogOpen] = useState(false)
-  const discoveredWorkspacesOpen = useUiStore(state => state.discoveredWorkspacesOpen)
-  const setDiscoveredWorkspacesOpen = useUiStore(state => state.setDiscoveredWorkspacesOpen)
+  const { demo, environment } = useAppConfig()
 
-  const workspaces = useWorkspaceMetadata(
-    homeWorkspaces(
-      workspacesQuery.data ?? [],
-      appConfig.environment === 'cloud' ? (sharedQuery.data ?? []) : []
-    )
-  )
+  const workspaces = workspacesQuery.data ?? []
 
   if (workspacesQuery.isPending) {
     return (
@@ -71,7 +37,7 @@ export function HomePage() {
     )
   }
 
-  if (workspacesQuery.isError) {
+  if (workspacesQuery.isError && !workspacesQuery.data) {
     return (
       <div className="flex min-h-[50vh] items-center justify-center">
         <p className="text-sm text-muted-foreground">Could not load spaces.</p>
@@ -79,24 +45,14 @@ export function HomePage() {
     )
   }
 
-  const discovered = discoveredQuery.data ?? []
   const count = workspaces.length
-
-  function handleAdd(suggestion: DiscoveredWorkspace) {
-    // Cloud demo: adding workspaces is off — offer the promo dialog instead.
-    if (appConfig.demo) {
-      setPromoDialogOpen(true)
-      return
-    }
-    importFlow.startImport(suggestion)
-  }
 
   return (
     <div className="mx-auto w-full max-w-3xl px-8 pt-14 pb-16">
-      <HomeLogo className="mb-10" />
+      <HomeLogo />
 
       {count > 0 ? (
-        <section className="mb-12">
+        <section>
           <div className="mb-4 flex items-center justify-between gap-2">
             <h1 className="text-sm font-medium text-foreground">Workspaces</h1>
             <CreateWorkspaceDialog
@@ -116,108 +72,55 @@ export function HomePage() {
           </div>
         </section>
       ) : (
-        (appConfig.environment !== 'cloud' || sharedQuery.isSuccess) && (
-          <div className="mb-10 flex flex-col items-center gap-4 px-8 pt-8 pb-16 text-center">
-            <IconEggCracked size={56} stroke={0.75} className="text-muted-foreground" />
-            <div className="flex flex-col gap-1.5">
-              <h2 className="font-medium">Create your first workspace</h2>
-              <p className="mx-auto max-w-sm text-sm text-muted-foreground">
-                Workspace is a place for all views and widgets that share the same context. Create a
-                new one or import an existing folder you&rsquo;ve worked in before.
-              </p>
-            </div>
-            <CreateWorkspaceDialog trigger={<Button>New workspace</Button>} />
+        <div className="flex flex-col items-center gap-4 px-8 pt-8 pb-16 text-center">
+          <IconEggCracked size={56} stroke={0.75} className="text-muted-foreground" />
+          <div className="flex flex-col gap-1.5">
+            <h2 className="font-medium">Create your first workspace</h2>
+            <p className="mx-auto max-w-sm text-sm text-muted-foreground">
+              Workspace is a place for all views and widgets that share the same context. Create a
+              new one or import an existing folder you&rsquo;ve worked in before.
+            </p>
           </div>
-        )
-      )}
-
-      {appConfig.environment === 'cloud' && sharedQuery.isError && (
-        <div className="mb-12" role="alert">
-          <p className="text-sm text-muted-foreground">{sharedQuery.error.message}</p>
-          <Button variant="ghost" onClick={() => void sharedQuery.refetch()}>
-            Retry
-          </Button>
+          <CreateWorkspaceDialog trigger={<Button>New workspace</Button>} />
         </div>
       )}
 
-      <WorkspaceInvitations />
-
-      {discovered.length > 0 && (
-        <section>
-          <Collapsible
-            open={discoveredWorkspacesOpen}
-            onOpenChange={setDiscoveredWorkspacesOpen}
-            className="group"
-          >
-            <CollapsibleTrigger
-              className={cn(
-                'group/trigger',
-                'flex w-full items-center gap-1 pb-4 text-left outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-                'text-muted-foreground group-data-open:text-foreground hover:text-foreground'
-              )}
-            >
-              <span className="text-sm font-medium">Import other workspaces</span>
-              <IconChevronRight
-                size={16}
-                stroke={2}
-                className={cn(
-                  'opacity-0 transition-[opacity,transform]',
-                  'group-hover/trigger:opacity-100 group-focus-visible/trigger:opacity-100 group-data-open:rotate-90'
-                )}
-              />
-            </CollapsibleTrigger>
-            <CollapsibleContent>
-              <ul className="border-t border-border">
-                {discovered.map(item => (
-                  <SuggestedRow key={item.path} suggestion={item} onAdd={handleAdd} />
-                ))}
-              </ul>
-            </CollapsibleContent>
-          </Collapsible>
-        </section>
+      {!demo && (
+        <div className="mt-12 grid gap-8 empty:hidden">
+          {environment === 'cloud' && <WorkspaceInvitations />}
+          <WorkspaceSuggestions />
+          {environment === 'cloud' && <WorkspaceTrash />}
+        </div>
       )}
-
-      {importFlow.choice && (
-        <ImportWorkspaceDialog
-          choice={importFlow.choice}
-          isPending={importFlow.isPending}
-          errorMessage={importFlow.error?.message}
-          onHarnessChange={importFlow.selectHarness}
-          onSubmit={importFlow.submit}
-          onReset={importFlow.reset}
-        />
-      )}
-
-      <DemoDialog open={promoDialogOpen} onOpenChange={setPromoDialogOpen} />
     </div>
   )
 }
 
 type WorkspaceCardProps = {
-  workspace: HomeWorkspace
+  workspace: WorkspaceEntry
 }
 
 function WorkspaceCard({ workspace }: WorkspaceCardProps) {
-  const name = workspace.name
-  const previewQuery = useWorkspacePreview(workspace.id)
-  const theme = workspace.theme ?? previewQuery.data?.theme
+  const name = workspaceDisplayName(workspace)
+  const preview = workspace.preview
+  const theme = workspace.theme
   const agent = resolveWorkspaceTheme(theme).agent
   const running = useLive(state => hasRunningWorkspaceActivity(state.activity, workspace.id))
   const updatedAt =
-    previewQuery.data?.updatedAt ??
-    (workspace.addedAt ? new Date(workspace.addedAt).getTime() : undefined)
-  const workspaceHref = workspace.href
+    preview?.updatedAt ?? (workspace.addedAt ? new Date(workspace.addedAt).getTime() : undefined)
+
+  const workspaceHref = `/workspace/${workspace.id}`
 
   return (
     <div className="group flex min-w-0 flex-col gap-3">
       <div className="relative">
-        <WorkspacePreview workspaceId={workspace.id} />
+        <WorkspacePreview workspaceId={workspace.id} preview={preview} theme={theme} />
         <Link
           href={workspaceHref}
           aria-label={`Open ${name}`}
           className="absolute inset-0 rounded-2xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
         />
-        {previewQuery.data && !workspace.remote && (
+        {preview && !workspace.remote && (
           <Tooltip>
             <TooltipTrigger
               render={
@@ -258,36 +161,11 @@ function WorkspaceCard({ workspace }: WorkspaceCardProps) {
           />
           <span className="truncate text-sm font-medium text-foreground">{name}</span>
         </div>
-        {(updatedAt !== undefined || workspace.ownerName) && (
-          <span className="text-xs text-muted-foreground">
-            {updatedAt !== undefined ? formatUpdatedAt(updatedAt) : workspace.ownerName}
-          </span>
+        {updatedAt !== undefined && (
+          <span className="text-xs text-muted-foreground">{formatUpdatedAt(updatedAt)}</span>
         )}
       </Link>
     </div>
-  )
-}
-
-type SuggestedRowProps = {
-  suggestion: DiscoveredWorkspace
-  onAdd: (suggestion: DiscoveredWorkspace) => void
-}
-
-function SuggestedRow({ suggestion, onAdd }: SuggestedRowProps) {
-  const { path, harnesses } = suggestion
-  const name = workspaceDisplayName(suggestion)
-  return (
-    <li className="flex items-center gap-2 border-b border-border px-1 py-3">
-      <WorkspaceAgentIcons harnesses={harnesses} />
-      <span className="shrink-0 text-sm font-medium text-foreground">{name}</span>
-      <span title={path} className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-        {suggestion.displayPath ?? path}
-      </span>
-      <Button variant="outline" size="sm" onClick={() => onAdd(suggestion)}>
-        <IconPlus stroke={1.75} />
-        Add
-      </Button>
-    </li>
   )
 }
 

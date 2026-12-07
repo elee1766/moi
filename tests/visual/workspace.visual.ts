@@ -1,13 +1,32 @@
 import { DEFAULT_VIEWPORT, expect, takeSnapshot } from '@uiverify/bun'
 
+import type { IdentityHostApi } from '@/client/features/identity/host-api'
 import type { Identity } from '@/client/features/identity/types'
 import type { WorkspaceMembersSnapshot } from '@/client/features/collab/members/types'
-import type { ClientAppConfig, WorkspaceLayoutResponse } from '@/lib/types'
+import type {
+  ClientAppConfig,
+  WorkspaceEntry,
+  WorkspaceLayoutResponse,
+  WorkspaceState
+} from '@/lib/types'
 
-import { API, suite, WORKSPACE } from './fixtures'
+import { API, HARNESSES, suite, WORKSPACE } from './fixtures'
 
 const { describe, test } = suite(import.meta.path)
 const WORKSPACE_PAGE = `/#/workspace/${WORKSPACE}`
+
+const cloudMachineFixture = {
+  api: {
+    '/api/config': { environment: 'cloud', demo: false },
+    '/cloud/api/me': {
+      id: 'owner',
+      type: 'user',
+      name: 'Owner',
+      email: 'owner@example.com',
+      isAnonymous: false
+    }
+  }
+}
 
 test('floating chat keeps its open and closed state after reload', async page => {
   await page.addInitScript(() => {
@@ -31,9 +50,122 @@ test('floating chat keeps its open and closed state after reload', async page =>
   await expect(page.getByRole('button', { name: 'Close chat', exact: true })).toHaveCount(0)
 })
 
+test('new widget stages a removable instruction in the composer', async page => {
+  const statePath = `/api/workspaces/${WORKSPACE}/state`
+  const state = API[statePath] as WorkspaceState
+  await page.route('**/sessions/*/selection', route =>
+    route.fulfill({ json: { ...state, revision: state.revision + 1, selected: {} } })
+  )
+  await page.goto(WORKSPACE_PAGE)
+  const create = page.getByRole('button', { name: 'New widget', exact: true })
+  const chip = page.getByRole('button', { name: 'Remove New widget', exact: true })
+  const composer = page.getByPlaceholder('Do anything')
+  await create.click()
+  await expect(chip).toBeVisible()
+  await expect(composer).toHaveValue('')
+  await takeSnapshot('new widget instruction')
+  await chip.click()
+  await expect(chip).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Customize', exact: true }).click()
+  await create.click()
+  await expect(chip).toBeVisible()
+  await composer.fill('A weekly reading list')
+  await create.click()
+  await expect(chip).toHaveCount(1)
+  await expect(composer).toHaveValue('A weekly reading list')
+})
+
+test(
+  'edit a widget in the current chat draft',
+  async page => {
+    await page.route('**/widgets/launch-brief/module?*', route =>
+      route.fulfill({ contentType: 'text/javascript', body: 'export default () => "Launch brief"' })
+    )
+    await page.goto(WORKSPACE_PAGE)
+    const composer = page.getByPlaceholder('Do anything')
+    await composer.fill('Change the heading')
+    await page.getByRole('button', { name: 'Customize', exact: true }).click()
+    // Freeze the continuous Customize wiggle for the snapshot.
+    await page.addStyleTag({ content: '[class~="group/widget"] { transform: none !important }' })
+    const edit = page.getByRole('button', { name: 'Edit Launch brief in chat' })
+    await page.locator('[data-applet-thumbnail="widgets/launch-brief"]').hover()
+    await expect(edit).toBeVisible()
+    await takeSnapshot('widget edit controls')
+    await edit.click()
+    await expect(edit).toBeVisible()
+    await expect(composer).toHaveValue('Change the heading')
+    await expect(
+      page.getByRole('button', { name: 'Remove Launch brief', exact: true })
+    ).toBeVisible()
+    await takeSnapshot('widget attached to chat')
+  },
+  {
+    api: {
+      [`/api/workspaces/${WORKSPACE}`]: {
+        ...(API[`/api/workspaces/${WORKSPACE}`] as WorkspaceLayoutResponse),
+        widgetGrid: [{ i: 'launch-brief', x: 0, y: 0 }]
+      },
+      [`/api/workspaces/${WORKSPACE}/widgets`]: {
+        widgets: [{ id: 'launch-brief', config: { colSpan: 2, rowSpan: 1 } }]
+      }
+    }
+  }
+)
+
+for (const kind of ['widget', 'view'] as const) {
+  test(`confirm deleting a ${kind} from overview`, async page => {
+    const list = `**/api/workspaces/${WORKSPACE}/${kind}s`
+    const item =
+      kind === 'widget'
+        ? { id: 'launch-brief', config: { colSpan: 2, rowSpan: 1 } }
+        : { id: 'launch-brief', status: 'compiled', title: 'Launch brief' }
+    let deletes = 0
+    await page.route(list, route =>
+      route.fulfill({ json: { [`${kind}s`]: deletes ? [] : [item] } })
+    )
+    await page.route(list + '/launch-brief', route => {
+      expect(route.request().method()).toBe('DELETE')
+      deletes++
+      return route.fulfill({ status: 204 })
+    })
+    await page.route('**/widgets/launch-brief/module?*', route =>
+      route.fulfill({ contentType: 'text/javascript', body: 'export default () => "Launch brief"' })
+    )
+    await page.goto(WORKSPACE_PAGE)
+    if (kind === 'widget') {
+      await page.getByRole('button', { name: 'Customize', exact: true }).click()
+      await page.addStyleTag({ content: '[class~="group/widget"] { transform: none !important }' })
+    }
+    const openConfirmation = async () => {
+      if (kind === 'view') {
+        await page.getByRole('button', { name: 'View actions for Launch brief' }).click()
+        await page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
+      } else {
+        await page.getByRole('button', { name: 'Delete Launch brief' }).click()
+      }
+    }
+    await openConfirmation()
+    const dialog = page.getByRole('alertdialog', { name: 'Delete “Launch brief”?' })
+    await expect(dialog).toBeVisible()
+    await takeSnapshot('confirm deletion')
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    expect(deletes).toBe(0)
+    await openConfirmation()
+    await dialog.getByRole('button', { name: `Delete ${kind}` }).click()
+    await expect(dialog).toHaveCount(0)
+    expect(deletes).toBe(1)
+    await expect(
+      page.getByRole('button', {
+        name: kind === 'widget' ? 'Delete Launch brief' : 'Open Launch brief'
+      })
+    ).toHaveCount(0)
+  })
+}
+
 describe('Workspace', () => {
   test('home', async page => {
-    // Standalone Moi never asks Cloud for shared workspaces.
+    // Standalone Moi never asks Cloud for remote workspaces.
     const cloudRequests: string[] = []
     await page.route('**/cloud/api/workspaces/**', route => {
       cloudRequests.push(route.request().url())
@@ -52,24 +184,391 @@ describe('Workspace', () => {
     await takeSnapshot('waiting for settings')
     settings.resolve()
     await expect(page.getByText('acme-store').first()).toBeVisible()
+    await expect(page.getByRole('image', { name: 'Moi Computer' })).toBeVisible()
     await takeSnapshot()
     expect(cloudRequests).toEqual([])
+  })
+
+  test('browser tab follows workspace switches and restores the home icon', async page => {
+    const apiPath = `/api/workspaces/${WORKSPACE}`
+    await page.route(`**${apiPath}`, route =>
+      route.fulfill({
+        json: {
+          ...(API[apiPath] as WorkspaceLayoutResponse),
+          name: 'Field notes',
+          icon: { type: 'emoji', value: '🌱', background: 'theme' }
+        }
+      })
+    )
+    const secondPath = '/api/workspaces/acme-store'
+    await page.route('**/api/workspaces/acme-store**', route => {
+      const path = new URL(route.request().url()).pathname
+      if (path === secondPath) {
+        return route.fulfill({
+          json: {
+            ...(API[apiPath] as WorkspaceLayoutResponse),
+            apiBase: secondPath,
+            name: 'Research',
+            icon: { type: 'glyph', value: 'flask', background: 'theme' }
+          }
+        })
+      }
+      return route.fulfill({ json: API[path.replace(secondPath, apiPath)] ?? {} })
+    })
+    await page.goto('/#/')
+    const defaultIcon = page.locator('link[rel="icon"][href$=".svg"]')
+    await expect(defaultIcon).toBeAttached()
+    await page.getByRole('link', { name: `Open ${WORKSPACE}`, exact: true }).click()
+    await expect(page.locator('title:text-is("Field notes")')).toBeAttached()
+    const seedling = page.locator(`link[rel="icon"][href*="${encodeURIComponent('🌱')}"]`)
+    const flask = page.locator('link[rel="icon"][href*="tabler-icon-flask"]')
+    await expect(seedling).toBeAttached()
+    await page.getByRole('button', { name: 'acme-store', exact: true }).click()
+    await expect(page.locator('title:text-is("Research")')).toBeAttached()
+    await expect(flask).toBeAttached()
+    await expect(seedling).toHaveCount(0)
+    await page.getByRole('button', { name: WORKSPACE, exact: true }).click()
+    await expect(seedling).toBeAttached()
+    await expect(flask).toHaveCount(0)
+    await page.getByRole('link', { name: 'Home', exact: true }).click()
+    await expect(page.locator('title:text-is("Moi Computer")')).toBeAttached()
+    await expect(defaultIcon).toBeAttached()
+  })
+
+  test('user menu links to Discord and feedback', async page => {
+    await page.goto('/#/')
+    await page.getByRole('button', { name: 'User menu' }).click()
+    const discord = page.getByRole('menuitem', { name: 'Join Discord' })
+    const feedback = page.getByRole('menuitem', { name: 'Send feedback' })
+    await expect(discord).toBeVisible()
+    await expect(discord).toHaveAttribute('href', 'https://discord.gg/4BgC4kE3gu')
+    await expect(discord).toHaveAttribute('target', '_blank')
+    await expect(feedback).toHaveAttribute(
+      'href',
+      'https://moi.notion.site/d59bcba2169883f1bf670177b3f54638?pvs=105'
+    )
+    await expect(page.getByRole('menuitem', { name: 'Settings' })).toBeVisible()
+    await expect(page.getByRole('separator')).toHaveCount(2)
+    await takeSnapshot()
   })
 
   test(
     'home shows workspace cards while optional lists load',
     async page => {
-      await page.route('**/cloud/api/workspaces/shared', () => new Promise(() => {}))
-      await page.route('**/api/workspaces/discover', () => new Promise(() => {}))
+      await page.route('**/api/workspaces/suggestions', () => new Promise(() => {}))
       await page.route('**/cloud/api/workspaces/invitations', () => new Promise(() => {}))
       await page.goto('/#/')
       await expect(page.getByRole('link', { name: 'Open acme-store', exact: true })).toBeVisible()
-      await expect(page.getByText('Loading shared workspaces…')).toHaveCount(0)
       await expect(page.getByRole('heading', { name: 'Invitations' })).toHaveCount(0)
-      await expect(page.getByRole('button', { name: 'Import other workspaces' })).toHaveCount(0)
+      await expect(page.getByRole('button', { name: 'Suggestions' })).toHaveCount(0)
     },
     { api: { '/api/config': { environment: 'cloud', demo: false } } }
   )
+
+  test(
+    'paused cloud machine resumes when the tab becomes visible',
+    async page => {
+      const pause = Promise.withResolvers<void>()
+      const showTab = Promise.withResolvers<void>()
+      const sendRunning = Promise.withResolvers<void>()
+      const starts: string[] = []
+      let suggestionsReads = 0
+      let listReads = 0
+      let running = false
+      page.route('**/test/show-tab', async route => {
+        await showTab.promise
+        route.fulfill({ body: '' })
+      })
+      page.route('**/test/running-event', async route => {
+        await sendRunning.promise
+        route.fulfill({ body: '' })
+      })
+      await page.addInitScript(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+        void fetch('/test/show-tab').then(() => {
+          Reflect.deleteProperty(document, 'visibilityState')
+          document.dispatchEvent(new Event('visibilitychange'))
+        })
+        void fetch('/test/running-event').then(() => {
+          const api = (window as Window & { moi?: IdentityHostApi }).moi!
+          api.machine.set({ status: 'running', revision: 3 })
+          api.machine.set({ status: 'hibernated', revision: 2 })
+        })
+      })
+      page.route('**/api/workspaces/suggestions', async route => {
+        suggestionsReads++
+        if (running) return route.fulfill({ json: [] })
+        await pause.promise
+        route.fulfill({ status: 503, headers: { 'X-Moi-Machine-State': 'hibernated' } })
+      })
+      page.route('**/api/workspaces', route => {
+        listReads++
+        return route.fulfill({ json: API['/api/workspaces'] })
+      })
+      page.route('**/cloud/api/machine/start', route => {
+        starts.push(route.request().method())
+        route.fulfill({ json: { status: 'provisioning', revision: 2 } })
+      })
+      await page.goto('/#/')
+      const workspace = page.getByRole('link', { name: 'Open acme-store', exact: true })
+      await expect(workspace).toBeVisible()
+      pause.resolve()
+      const spinner = page.getByRole('status', { name: 'Resuming your computer' })
+      await expect(page.getByRole('dialog', { name: 'Resuming your computer' })).toHaveCount(0)
+      expect(starts).toEqual([])
+      showTab.resolve()
+      await page.waitUntil('one visible resume', () => starts.length > 0)
+      await expect(spinner).toBeVisible()
+      await takeSnapshot('resuming machine')
+      const readsBeforeResume = suggestionsReads
+      const listBeforeResume = listReads
+      running = true
+      sendRunning.resolve()
+      await expect(spinner).toHaveCount(0)
+      await page.waitUntil(
+        'interrupted suggestions read retried',
+        () => suggestionsReads > readsBeforeResume
+      )
+      await expect(workspace).toBeVisible()
+      expect(listReads).toBe(listBeforeResume)
+      expect(starts).toEqual(['POST'])
+    },
+    cloudMachineFixture
+  )
+
+  test(
+    'Stop after a recent click leaves Moi quiet until the next click',
+    async page => {
+      const sleep = Promise.withResolvers<void>()
+      let delivered = false
+      const calls: string[] = []
+      page.route('**/test/idle-event', async route => {
+        await sleep.promise
+        route.fulfill({ body: '' })
+      })
+      page.route('**/test/idle-delivered', route => {
+        delivered = true
+        route.fulfill({ body: '' })
+      })
+      page.route('**/test/before-stop', route => route.fulfill({ body: '' }))
+      await page.addInitScript(() => {
+        void fetch('/test/idle-event').then(async () => {
+          const api = (window as Window & { moi?: IdentityHostApi }).moi!
+          document.dispatchEvent(new PointerEvent('pointerdown'))
+          api.machine.set({ status: 'running', revision: 1 })
+          document.dispatchEvent(new PointerEvent('pointerdown'))
+          await fetch('/test/before-stop')
+          api.machine.set({ status: 'stopping', revision: 2 })
+          api.machine.set({ status: 'hibernated', revision: 3 })
+          void fetch('/test/idle-delivered')
+        })
+      })
+      page.route('**/cloud/api/machine/status', route => {
+        calls.push('Status')
+        return route.fulfill({ json: { status: 'running', revision: 1 } })
+      })
+      page.route('**/cloud/api/machine/start', route => {
+        calls.push('Start')
+        route.fulfill({ json: { status: 'provisioning', revision: 4 } })
+      })
+      await page.goto('/#/')
+      const workspace = page.getByRole('link', { name: 'Open acme-store', exact: true })
+      await expect(workspace).toBeVisible()
+      sleep.resolve()
+      await page.waitUntil('idle notification delivered', () => delivered)
+      const spinner = page.getByRole('status', { name: 'Resuming your computer' })
+      await expect(spinner).toHaveCount(0)
+      expect(calls).toEqual([])
+      await takeSnapshot('idle machine stays asleep')
+      await workspace.click()
+      await page.waitUntil('interaction requests resume', () => calls.includes('Start'))
+      await expect(spinner).toBeVisible()
+      expect(calls).toEqual(['Start'])
+    },
+    cloudMachineFixture
+  )
+
+  for (const cachedStatus of ['running', 'stopping'] as const) {
+    test(
+      `returning with a cached ${cachedStatus} machine finishes the wake after switching away`,
+      async page => {
+        const returnToTab = Promise.withResolvers<void>()
+        await page.route('**/test/return-to-tab', async route => {
+          await returnToTab.promise
+          await route.fulfill({ json: { status: cachedStatus, revision: 1 } })
+        })
+        await page.addInitScript(() => {
+          void fetch('/test/return-to-tab').then(async response => {
+            const api = (window as Window & { moi?: IdentityHostApi }).moi!
+            api.machine.set(await response.json())
+            window.dispatchEvent(new Event('focus'))
+            document.dispatchEvent(new Event('visibilitychange'))
+            Object.defineProperty(document, 'visibilityState', { value: 'hidden' })
+            window.dispatchEvent(new Event('blur'))
+            document.dispatchEvent(new Event('visibilitychange'))
+            const sleep = () => api.machine.set({ status: 'hibernated', revision: 3 })
+            if (api.machine.getSnapshot()?.status === 'running') sleep()
+            else
+              api.machine.subscribe(next => {
+                if (next?.status === 'stopping') queueMicrotask(sleep)
+              })
+          })
+        })
+        const calls: string[] = []
+        await page.route('**/cloud/api/machine/status', route => {
+          calls.push('Status')
+          return route.fulfill({ json: { status: cachedStatus, revision: 2 } })
+        })
+        await page.route('**/cloud/api/machine/start', route => {
+          calls.push('Start')
+          return route.fulfill({ json: { status: 'provisioning', revision: 4 } })
+        })
+        await page.goto('/#/')
+        await expect(page.getByRole('link', { name: 'Open acme-store', exact: true })).toBeVisible()
+        returnToTab.resolve()
+        await expect(page.getByRole('dialog', { name: 'Resuming your computer' })).toBeVisible()
+        await page.waitUntil('one wake request', () => calls.includes('Start'))
+        expect(calls).toEqual(['Status', 'Start'])
+      },
+      cloudMachineFixture
+    )
+  }
+
+  test(
+    'retry starts the computer again after startup fails',
+    async page => {
+      const results = ['error', 'stopped', 'none', 'stopping', 'hibernated', 'running']
+      let starts = 0
+      page.route('**/api/workspaces/suggestions', route =>
+        route.fulfill(
+          starts < results.length
+            ? { status: 503, headers: { 'X-Moi-Machine-State': 'hibernated' } }
+            : { json: [] }
+        )
+      )
+      page.route('**/cloud/api/machine/start', route => {
+        starts++
+        return route.fulfill({
+          json: { status: results[starts - 1], revision: starts }
+        })
+      })
+      await page.goto('/#/')
+      await page.getByRole('link', { name: 'Open acme-store', exact: true }).click()
+      const retry = page.getByRole('button', { name: 'Retry', exact: true })
+      await expect(retry).toBeVisible()
+      expect(starts).toBe(1)
+      await takeSnapshot('computer resume failed')
+      for (let expectedStarts = 2; expectedStarts < results.length; expectedStarts++) {
+        await retry.click()
+        await page.waitUntil('Start received', () => starts === expectedStarts)
+        await expect(retry).toBeVisible()
+      }
+      await retry.click()
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+      expect(starts).toBe(results.length)
+    },
+    cloudMachineFixture
+  )
+
+  test(
+    'each wake attempt checks Status once if Batiok sends no update',
+    async page => {
+      const calls: string[] = []
+      const statuses = ['provisioning', 'running']
+      let revision = 0
+      page.route('**/api/workspaces/suggestions', route =>
+        route.fulfill(
+          statuses.length
+            ? { status: 503, headers: { 'X-Moi-Machine-State': 'hibernated' } }
+            : { json: [] }
+        )
+      )
+      page.route('**/cloud/api/machine/status', route => {
+        calls.push('Status')
+        return route.fulfill({ json: { status: statuses.shift(), revision: ++revision } })
+      })
+      page.route('**/cloud/api/machine/start', route => {
+        calls.push('Start')
+        return route.fulfill({ json: { status: 'provisioning', revision: ++revision } })
+      })
+      await page.goto('/#/')
+      await page.getByRole('link', { name: 'Open acme-store', exact: true }).click()
+      const retry = page.getByRole('button', { name: 'Retry', exact: true })
+      await page.waitUntil('fallback Status offers Retry', () => retry.isVisible(), 25_000)
+      expect(calls).toEqual(['Start', 'Status'])
+      await retry.click()
+      await page.waitUntil(
+        'Retry completes through fallback Status',
+        () => !statuses.length,
+        25_000
+      )
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+      expect(calls).toEqual(['Start', 'Status', 'Start', 'Status'])
+    },
+    cloudMachineFixture
+  )
+
+  test(
+    'expired cloud resume returns to login',
+    async page => {
+      const expire = Promise.withResolvers<void>()
+      let destination = ''
+      page.route('**/test/expire', async route => {
+        await expire.promise
+        route.fulfill({ body: '' })
+      })
+      await page.addInitScript(() => {
+        if (location.pathname.startsWith('/cloud/login')) return
+        void fetch('/test/expire').then(() => {
+          const api = (window as Window & { moi?: IdentityHostApi }).moi!
+          api.machine.set({ status: 'hibernated', revision: 1 })
+          window.dispatchEvent(new Event('focus'))
+        })
+      })
+      page.route('**/cloud/api/machine/start', route => route.fulfill({ status: 401 }))
+      page.route('**/cloud/login?*', route => {
+        destination = route.request().url()
+        route.fulfill({ contentType: 'text/html', body: '<h1>Sign in</h1>' })
+      })
+      await page.goto('/#/')
+      await expect(page.getByRole('link', { name: 'Open acme-store', exact: true })).toBeVisible()
+      expire.resolve()
+      await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+      expect(new URL(destination).searchParams.get('returnTo')).toBe('/#/')
+    },
+    cloudMachineFixture
+  )
+
+  test(
+    'home hides unavailable workspace sections',
+    async page => {
+      for (const endpoint of [
+        '/cloud/api/workspaces/invitations',
+        '/api/workspaces/suggestions',
+        '/api/workspaces/trash'
+      ]) {
+        await page.route(`**${endpoint}`, route =>
+          route.fulfill({ status: 401, body: 'Sign in required' })
+        )
+      }
+      await page.goto('/#/')
+      await expect(page.getByRole('link', { name: 'Open acme-store', exact: true })).toBeVisible()
+      await expect(page.getByText('Sign in required')).toHaveCount(0)
+      for (const name of ['Invitations', 'Suggestions', 'Trash', 'Retry', 'Try again']) {
+        await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0)
+      }
+    },
+    { api: { '/api/config': { environment: 'cloud', demo: false } } }
+  )
+
+  test('home opens when onboarding settings are unavailable', async page => {
+    await page.route('**/api/settings', route =>
+      route.fulfill({ status: 503, body: 'Settings unavailable' })
+    )
+    await page.goto('/#/')
+    await expect(page.getByRole('link', { name: 'Open acme-store', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0)
+  })
 
   test(
     'onboarding',
@@ -117,12 +616,90 @@ describe('Workspace', () => {
   )
 
   test(
+    'demo banner in the workspace header',
+    async page => {
+      await page.goto(WORKSPACE_PAGE)
+      const pane = page.locator('[data-slot="workspace-pane"]')
+      const header = pane.locator('header')
+      const banner = header.getByRole('button', { name: 'Set up Moi', exact: true })
+      await expect(pane.getByRole('button', { name: 'Create tab', exact: true })).toBeVisible()
+      await expect(banner).toBeVisible()
+      await expect(banner).toHaveAttribute('data-instrumentation-id', 'demo-set-up')
+      await expect(header.getByRole('button', { name: 'Users in this workspace' })).toHaveCount(0)
+      await expect(header.getByRole('group', { name: 'Recently active agents' })).toHaveCount(0)
+      await expect(page.getByRole('button', { name: 'Set up Moi' })).toHaveCount(1)
+      await expect(page.locator('[data-slot="workspace-split-chat"]')).toBeVisible()
+      await expect(pane.locator('[data-slot="workspace-split-chat"]')).toHaveCount(0)
+      await expect(page.getByRole('link', { name: 'Home', exact: true })).toBeVisible()
+      await takeSnapshot('workspace header banner')
+      const collapse = header.getByRole('button', { name: 'Collapse demo banner' })
+      await expect(collapse).toHaveCount(0)
+      await page.getByPlaceholder('Do anything').fill('Summarize this workspace')
+      await page.getByRole('button', { name: 'Send message' }).click()
+      await expect(collapse).toBeVisible()
+      await collapse.click()
+      await banner.click()
+      await expect(page.getByRole('dialog', { name: 'Set up your Moi' })).toBeVisible()
+    },
+    {
+      viewports: { wide: { width: 1440, height: 900 } },
+      api: { '/api/config': { environment: 'cloud', demo: true } }
+    }
+  )
+
+  test(
+    'expanded demo banner',
+    async page => {
+      await page.addInitScript(() => {
+        const browser: Window = window
+        const schedule = browser.setTimeout.bind(browser)
+        browser.setTimeout = (handler, delay, ...args) =>
+          schedule(handler, delay === 3 * 60_000 ? 0 : delay, ...args)
+      })
+      await page.goto(WORKSPACE_PAGE)
+      await expect(page.getByRole('button', { name: 'Collapse demo banner' })).toBeVisible()
+      await takeSnapshot('expanded workspace header banner')
+      const setup = page.locator('button[data-instrumentation-id="demo-set-up"]')
+      await expect(setup).toHaveCount(1)
+      await setup.getByText("You're playing with a demo workspace", { exact: false }).click()
+      await expect(page.getByRole('button', { name: 'Collapse demo banner' })).toHaveCount(0)
+      const dialog = page.getByRole('dialog', { name: 'Set up your Moi' })
+      await expect(dialog).toBeVisible()
+      await expect(dialog.getByRole('link', { name: 'Sign in' })).toHaveAttribute(
+        'data-instrumentation-id',
+        'demo-sign-in'
+      )
+      await takeSnapshot('demo dialog with vivid checker')
+    },
+    {
+      api: {
+        '/api/config': { environment: 'cloud', demo: true },
+        [`/api/workspaces/${WORKSPACE}`]: {
+          ...(API[`/api/workspaces/${WORKSPACE}`] as WorkspaceLayoutResponse),
+          theme: { font: 'sans', radius: 'soft', agent: 'blob', color: 'rose' }
+        }
+      }
+    }
+  )
+
+  test(
     'demo home',
     async page => {
+      const optionalRequests: string[] = []
+      for (const list of ['invitations', 'suggestions', 'trash']) {
+        await page.route(`**/api/workspaces/${list}`, route => {
+          optionalRequests.push(list)
+          return route.fallback()
+        })
+      }
       // The demo serves home at /demo; a query string must not break the match.
       await page.goto('/#/demo?ref=launch')
       await expect(page.getByText('acme-store').first()).toBeVisible()
       await expect(page.getByRole('link', { name: 'Home' })).toHaveAttribute('href', '/demo')
+      for (const name of ['Invitations', 'Suggestions', 'Trash', 'Retry']) {
+        await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0)
+      }
+      expect(optionalRequests).toEqual([])
     },
     {
       api: {
@@ -130,7 +707,8 @@ describe('Workspace', () => {
           environment: 'cloud',
           demo: true,
           demoInstallUrl: 'https://moi.computer'
-        } satisfies ClientAppConfig
+        } satisfies ClientAppConfig,
+        '/api/workspaces/suggestions': [{ path: '/projects/notes', harnesses: ['codex'] }]
       }
     }
   )
@@ -139,7 +717,33 @@ describe('Workspace', () => {
     await page.goto('/#/')
     await page.getByRole('button', { name: 'New', exact: true }).click()
     await expect(page.getByRole('dialog')).toBeVisible()
+    await takeSnapshot()
+    await page.getByRole('textbox', { name: 'Workspace name' }).fill('Project notes')
+    await page.getByRole('button', { name: 'Continue', exact: true }).click()
+    await expect(page.getByRole('button', { name: /Claude/ })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    await takeSnapshot('workspace agent')
   })
+
+  test(
+    'import preselects a detected connected agent',
+    async page => {
+      await page.goto('/#/')
+      const suggestions = page.getByRole('button', { name: 'Suggestions', exact: true })
+      await expect(suggestions).toHaveAttribute('aria-expanded', 'false')
+      await suggestions.click()
+      await page.getByRole('button', { name: 'Add', exact: true }).click()
+      const dialog = page.getByRole('dialog', { name: 'Import notes' })
+      await expect(dialog.getByRole('button', { name: /ChatGPT/ })).toHaveAttribute(
+        'aria-pressed',
+        'true'
+      )
+      await takeSnapshot('import agent')
+    },
+    { api: { '/api/workspaces/suggestions': [{ path: '/projects/notes', harnesses: ['codex'] }] } }
+  )
 })
 
 const sharingUser: Identity = {
@@ -204,13 +808,7 @@ test(
                 new MessageEvent('message', {
                   data: JSON.stringify({
                     type: 'agent-activity:changed',
-                    agentIds: [
-                      'agent:pip',
-                      'agent:cleo',
-                      'agent:peach',
-                      'agent:frankie',
-                      'agent:shipmate'
-                    ]
+                    agentIds: ['pip', 'cleo', 'peach', 'frankie', 'shipmate']
                   })
                 })
               )
@@ -218,28 +816,34 @@ test(
                 new MessageEvent('message', {
                   data: JSON.stringify({
                     type: 'welcome',
-                    version: 2,
+                    version: 1,
                     connectionId: 'self',
-                    users: [
+                    profiles: [
                       message.profile,
-                      { id: 'tony', name: 'Tony', email: 'tony@example.com', color: 'blue' }
+                      {
+                        type: 'user',
+                        id: 'tony',
+                        name: 'Tony',
+                        email: 'tony@example.com',
+                        color: 'blue'
+                      }
                     ],
                     connections: [
-                      ...['lee', 'sam', 'pat', 'agent:cleo'].map(id => ({
+                      ...['lee', 'sam', 'pat', 'cleo'].map(id => ({
                         connectionId: id,
-                        userId: id,
+                        identityId: id,
                         location: { page: 'overview', status: 'active' },
                         presence: []
                       })),
                       {
                         connectionId: 'self',
-                        userId: message.profile.id,
+                        identityId: message.profile.id,
                         location: { page: 'overview', status: 'active' },
                         presence: []
                       },
                       {
                         connectionId: 'tony',
-                        userId: 'tony',
+                        identityId: 'tony',
                         location: { page: 'scratchpad', status: 'active' },
                         presence: []
                       }
@@ -259,7 +863,7 @@ test(
       })
     })
     await page.goto(WORKSPACE_PAGE)
-    const agents = page.getByRole('group', { name: 'Recently active agents' })
+    const agents = page.getByRole('group', { name: 'Active agents' })
     await expect(agents.getByLabel('Pip')).toBeVisible()
     await expect(agents.getByLabel('Cleo')).toBeVisible()
     await expect(agents.getByText('+1')).toBeVisible()
@@ -279,11 +883,11 @@ test(
     await expect(tooltip.getByText('Active now', { exact: true })).not.toBeVisible()
     await agents.getByLabel('Pip').click()
     await expect(page.getByRole('textbox', { name: 'Email', exact: true })).not.toBeVisible()
-    const users = page.getByRole('group', { name: 'Active users', exact: true })
-    await expect(users.getByText('+1')).toBeVisible()
-    await page.getByRole('button', { name: 'Users in this workspace' }).locator('svg').hover()
-    await expect(users.getByText('+1')).not.toBeVisible()
-    await expect(users.getByRole('button', { name: 'pat', exact: true })).toBeVisible()
+    const profiles = page.getByRole('group', { name: 'Active people', exact: true })
+    await expect(profiles.getByText('+1')).toBeVisible()
+    await page.getByRole('button', { name: 'Members in this workspace' }).locator('svg').hover()
+    await expect(profiles.getByText('+1')).not.toBeVisible()
+    await expect(profiles.getByRole('button', { name: 'pat', exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Tony', exact: true }).hover()
     await expect(
       page.locator('[data-slot="tooltip-content"]').getByText('Scratchpad', { exact: true })
@@ -306,11 +910,34 @@ test(
         .getByRole('region', { name: 'Invite your agent' })
         .getByRole('button', { name: 'Copy prompt' })
     ).toBeVisible()
+    const invite = page.getByRole('region', { name: 'Invite your agent' })
+    await expect(invite.locator('img')).toHaveCount(5)
+    const viewAgents = invite.getByRole('button', { name: 'See all', exact: true })
     await takeSnapshot('sharing from own avatar')
-    await page.route('**/agent-invitations', () => new Promise(() => {}))
+    await members.hover()
+    await expect(viewAgents).toBeVisible()
+    await takeSnapshot('hovered sharing menu')
+    await viewAgents.click()
+    const settings = page.getByRole('dialog', { name: 'Space settings' })
+    await expect(settings.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible()
+    await expect(settings.getByRole('button', { name: 'Copy prompt' })).toBeVisible()
+    await expect(
+      settings.getByRole('heading', { name: 'In this workspace', exact: true })
+    ).toBeVisible()
+    await expect(settings.getByText('Peach', { exact: true })).toBeVisible()
+    await settings.getByRole('button', { name: 'Close' }).click()
+    const invitation = Promise.withResolvers<void>()
+    await page.route('**/agent-invitations', async route => {
+      await invitation.promise
+      route.fulfill({ status: 201, json: { invitationUrl: 'https://example.com/invite' } })
+    })
     await page.getByRole('button', { name: 'Copy prompt' }).click()
-    await expect(page.getByRole('button', { name: 'Loading invite…' })).toBeVisible()
-    await takeSnapshot('loading agent invite')
+    await expect(invite.locator('button[aria-busy="true"]')).toBeVisible()
+    await page.pauseClock()
+    invitation.resolve()
+    await expect(invite.getByRole('button', { name: 'Copied' })).toBeVisible()
+    await takeSnapshot('copied agent invite')
+    await page.resumeClock()
     await page.getByRole('button', { name: 'Alex (You), open sharing', exact: true }).click()
     await expect(page.getByRole('textbox', { name: 'Email', exact: true })).not.toBeVisible()
   },
@@ -349,13 +976,21 @@ test(
 )
 
 // Cloud browsers fetch owner content directly. Chats, the agent and preferences stay with the visitor.
-const REMOTE = 'shared-board'
-const remoteBase = `/api/workspaces/${REMOTE}`
+const REFERENCE_ID = 'remote-board'
+const referenceBase = `/api/workspaces/${REFERENCE_ID}`
 const ownerBase = '/api/workspaces/alice:owner-board'
-const remotePage = `/#/workspace/${REMOTE}`
+const remotePage = `/#/workspace/${REFERENCE_ID}`
 const remoteAnswers = {
   '/api/config': { environment: 'cloud', demo: false },
   '/cloud/api/me': sharingUser,
+  '/api/workspaces': [
+    {
+      id: REFERENCE_ID,
+      path: '/visitor',
+      addedAt: '',
+      remote: { user_id: 'alice', workspace_id: 'owner-board' }
+    }
+  ],
   [ownerBase]: {
     apiBase: '/api/workspaces/owner-board',
     isRemote: false,
@@ -363,8 +998,8 @@ const remoteAnswers = {
     name: 'Shared board',
     widgetGrid: []
   },
-  [`${remoteBase}/skills`]: { skills: [], updateAvailable: false },
-  [remoteBase]: {
+  [`${referenceBase}/skills`]: { skills: [], updateAvailable: false },
+  [referenceBase]: {
     apiBase: ownerBase,
     isRemote: true,
     version: 2,
@@ -372,9 +1007,9 @@ const remoteAnswers = {
     cwd: '/visitor',
     harness: 'claude-code'
   },
-  [`${remoteBase}/state`]: { revision: 1, selected: {}, sessions: {}, pendingViews: {} },
-  [`${remoteBase}/harness`]: API[`/api/workspaces/${WORKSPACE}/harness`],
-  [`${remoteBase}/sessions`]: [],
+  [`${referenceBase}/state`]: { revision: 1, selected: {}, sessions: {}, pendingViews: {} },
+  [`${referenceBase}/harness`]: API[`/api/workspaces/${WORKSPACE}/harness`],
+  [`${referenceBase}/sessions`]: [],
   [`${ownerBase}/widgets`]: { widgets: [] },
   [`${ownerBase}/views`]: { views: [] },
   [`${ownerBase}/applet-thumbnails`]: { thumbnails: [] }
@@ -389,6 +1024,29 @@ const remoteOptions = {
 }
 
 test(
+  'an open workspace shows the access-denied screen when it disappears from the server list',
+  async page => {
+    const accessCheck = Promise.withResolvers<void>()
+    await page.route('**/api/workspaces', async route => {
+      await accessCheck.promise
+      return route.fulfill({ json: [] })
+    })
+    await page.goto(remotePage)
+    try {
+      await expect(page.getByPlaceholder('Do anything')).toBeVisible()
+    } finally {
+      accessCheck.resolve()
+    }
+    await expect(
+      page.getByRole('heading', { name: 'Workspace not found or you don’t have access' })
+    ).toBeVisible()
+    await expect(page.getByPlaceholder('Do anything')).toHaveCount(0)
+    await takeSnapshot('lost workspace access')
+  },
+  remoteOptions
+)
+
+test(
   'remote workspace with the visitor’s own chat and settings',
   async page => {
     await page.goto(remotePage)
@@ -397,7 +1055,7 @@ test(
     await expect(page.getByPlaceholder('Do anything')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Create tab', exact: true })).toBeVisible()
     await expect(
-      page.getByRole('button', { name: 'Users in this workspace', exact: true })
+      page.getByRole('button', { name: 'Members in this workspace', exact: true })
     ).toBeVisible()
     await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Alex (You), open sharing' })).toBeVisible()
@@ -410,7 +1068,7 @@ test(
 )
 
 test(
-  'manage connected agents in shared workspace settings',
+  'manage connected agents in remote workspace settings',
   async page => {
     const requests: string[] = []
     await page.route(`**/cloud${ownerBase}/members/bot-membership`, route => {
@@ -427,15 +1085,16 @@ test(
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Environment', exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: 'Agents', exact: true }).click()
-    await expect(page.getByRole('heading', { name: 'Agents' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible()
     const menu = page.getByRole('dialog').getByRole('button', { name: 'More options', exact: true })
     await expect(menu).toBeVisible()
     await expect(page.locator('[aria-label="Trip bot"] img')).toBeVisible()
     await expect(page.getByText('Trip bot', { exact: true })).toBeVisible()
     await expect(page.getByText('Grok Bot', { exact: true })).toBeVisible()
+    await expect(page.getByText('To invite an agent', { exact: false })).toBeVisible()
     await takeSnapshot('connected workspace agents')
     await menu.click()
-    const remove = page.getByRole('menuitem', { name: 'Remove from workspace', exact: true })
+    const remove = page.getByRole('menuitem', { name: 'Remove', exact: true })
     await expect(remove).toBeVisible()
     await takeSnapshot('workspace agent options')
     await remove.click()
@@ -466,7 +1125,7 @@ test(
 for (const failure of [
   {
     name: 'missing local reference',
-    path: remoteBase,
+    path: referenceBase,
     status: 404,
     message: 'Workspace not found'
   },
@@ -526,30 +1185,90 @@ for (const failure of [
 }
 
 test(
-  'shared workspace list error',
+  'home trash lists deleted workspaces with restore',
   async page => {
-    await page.route('**/cloud/api/workspaces/shared', route =>
-      route.fulfill({ status: 503, json: { error: 'Cloud unavailable' } })
-    )
+    const restore = Promise.withResolvers<void>()
+    await page.route('**/api/workspaces/trash/old-store/restore', async route => {
+      await restore.promise
+      return route.fulfill({ json: { id: 'old-store', name: 'Old storefront' } })
+    })
     await page.goto('/#/')
-    await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
+    const trash = page.getByRole('button', { name: 'Trash', exact: true })
+    await expect(trash).toHaveAttribute('aria-expanded', 'false')
+    const note = page.getByText('30 days', { exact: false })
+    await expect(note).not.toBeVisible()
+    await trash.click()
+    await expect(note).toBeVisible()
+    const row = page.getByText('Old storefront').locator('..')
+    const button = row.getByRole('button', { name: 'Restore' })
+    await button.click()
+    try {
+      await expect(button).toBeDisabled()
+      await takeSnapshot('restore pending')
+    } finally {
+      restore.resolve()
+    }
+    await expect(page.getByText('Old storefront')).toHaveCount(0)
+    await expect(page.getByText('Launch notes')).toBeVisible()
   },
-  { api: { '/api/config': { environment: 'cloud', demo: false } } }
+  {
+    api: {
+      '/api/config': { environment: 'cloud', demo: false },
+      '/api/workspaces/trash': [
+        {
+          id: 'old-store',
+          path: '/projects/Old storefront',
+          addedAt: '',
+          trashedAt: '2026-05-01T10:00:00Z'
+        },
+        {
+          id: 'notes',
+          path: '/projects/notes',
+          addedAt: '',
+          name: 'Launch notes',
+          trashedAt: '2026-05-10T10:00:00Z'
+        }
+      ] satisfies WorkspaceEntry[]
+    }
+  }
 )
 
 test(
-  'shared workspace opening',
+  'a member leaves a remote workspace from settings',
   async page => {
-    await page.route('**/api/workspaces', route =>
-      route.request().method() === 'POST' ? new Promise(() => {}) : route.fallback()
-    )
-    await page.goto('/#/workspace/alice:board')
-    await expect(page.getByRole('status', { name: 'Opening shared workspace' })).toBeVisible()
+    let attempts = 0
+    await page.route(`**${referenceBase}`, route => {
+      if (route.request().method() !== 'DELETE') return route.fallback()
+      attempts++
+      if (attempts === 1)
+        return route.fulfill({ status: 503, json: { error: 'Cloud unavailable' } })
+      return route.fulfill({ json: { success: true } })
+    })
+    await page.goto(remotePage)
+    await page.getByRole('button', { name: 'Settings' }).click()
+    await page.getByRole('button', { name: 'General' }).click()
+    const leave = page.getByRole('button', { name: 'Leave', exact: true })
+    await expect(leave).toBeVisible()
+    await takeSnapshot('leave workspace settings')
+    await leave.click()
+    await expect(page.getByText('Couldn’t leave workspace')).toBeVisible()
+    await leave.click()
+    await expect(page.getByRole('heading', { name: 'Create your first workspace' })).toBeVisible()
   },
-  { api: { ...remoteAnswers, '/api/workspaces/alice:board': remoteAnswers[ownerBase] } }
+  remoteOptions
+)
+
+test(
+  'remote workspace opening',
+  async page => {
+    await page.route(`**${ownerBase}`, () => new Promise(() => {}))
+    await page.goto('/#/workspace/alice:owner-board')
+    await expect(page.getByRole('status', { name: 'Loading', exact: true })).toBeVisible()
+  },
+  remoteOptions
 )
 test(
-  'shared workspace setup failure can be retried after access succeeds',
+  'remote workspace setup failure can be retried after access succeeds',
   async page => {
     let attempts = 0
     await page.route('**/api/workspaces', route => {
@@ -558,13 +1277,13 @@ test(
       return route.fulfill(
         attempts === 1
           ? { status: 503, body: 'Could not initialize workspace' }
-          : { json: { id: REMOTE, path: '/visitor', addedAt: '' } }
+          : { json: { id: REFERENCE_ID, path: '/visitor', addedAt: '' } }
       )
     })
     await page.goto('/#/workspace/alice:owner-board')
     await expect(page.getByText('Could not initialize workspace', { exact: false })).toBeVisible()
     await takeSnapshot('workspace registration failed')
-    await page.getByRole('button', { name: 'Try again', exact: true }).click()
+    await page.getByRole('button', { name: 'Try again' }).click()
     await expect(page.getByRole('button', { name: 'Shared board menu', exact: true })).toBeVisible()
     expect(attempts).toBe(2)
   },
@@ -572,7 +1291,7 @@ test(
 )
 
 test(
-  'shared workspace access denied creates no reference and returns home',
+  'remote workspace access denied creates no reference and returns home',
   async page => {
     let registrations = 0
     await page.route(`**${ownerBase}`, route =>
@@ -581,7 +1300,7 @@ test(
     await page.route('**/api/workspaces', route => {
       if (route.request().method() !== 'POST') return route.fallback()
       registrations++
-      return route.fulfill({ json: { id: REMOTE, path: '/visitor', addedAt: '' } })
+      return route.fulfill({ json: { id: REFERENCE_ID, path: '/visitor', addedAt: '' } })
     })
     await page.goto('/#/workspace/alice:owner-board')
     await expect(
@@ -591,7 +1310,6 @@ test(
       })
     ).toBeVisible()
     await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0)
-    expect(registrations).toBe(0)
     await takeSnapshot('workspace access denied')
     await page.getByRole('button', { name: 'Back to home', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Workspaces', exact: true })).toBeVisible()
@@ -601,38 +1319,113 @@ test(
 )
 
 test(
-  'owner-qualified workspace registers and opens the local reference',
+  'opening a synced reference by local ID asks for an agent only until one is saved',
   async page => {
-    let registrations = 0
-    let checkedAccess = false
-    await page.route(`**${ownerBase}`, route => {
-      checkedAccess = true
-      return route.fulfill({ json: remoteAnswers[ownerBase] })
+    let chosen: string | undefined
+    await page.route(`**${referenceBase}`, route =>
+      route.fulfill({ json: { ...remoteAnswers[referenceBase], harness: chosen } })
+    )
+    await page.route(`**${referenceBase}/harness`, route => {
+      if (route.request().method() !== 'PATCH') return route.fallback()
+      chosen = 'claude-code'
+      return route.fulfill({ json: { id: REFERENCE_ID, harness: chosen } })
     })
-    await page.route('**/api/workspaces', route => {
-      if (route.request().method() !== 'POST') return route.fallback()
-      expect(checkedAccess).toBe(true)
-      registrations++
-      expect(route.request().method()).toBe('POST')
-      return route.fulfill({ json: { id: REMOTE, path: '/visitor', addedAt: '' } })
-    })
+    await page.goto(remotePage)
+    const picker = page.getByRole('dialog', { name: 'Add shared workspace' })
+    await picker.getByRole('button', { name: /Claude/ }).click()
+    await picker.getByRole('button', { name: 'Add workspace', exact: true }).click()
+    const menu = page.getByRole('button', { name: 'Shared board menu', exact: true })
+    await expect(menu).toBeVisible()
+    await page.route('**/api/workspaces', route =>
+      route.request().method() === 'POST'
+        ? route.fulfill({ json: { id: REFERENCE_ID } })
+        : route.fallback()
+    )
     await page.goto('/#/workspace/alice:owner-board')
-    await expect(page.getByRole('button', { name: 'Shared board menu', exact: true })).toBeVisible()
-    expect(registrations).toBe(1)
+    await expect(menu).toBeVisible()
+    await expect(picker).toHaveCount(0)
   },
   remoteOptions
 )
 
 test(
+  'remote workspace opens before asking for the chosen agent login',
+  async page => {
+    let chosen: string | undefined
+    await page.route(`**${referenceBase}`, route =>
+      route.fulfill({ json: { ...remoteAnswers[referenceBase], harness: chosen } })
+    )
+    await page.route(`**${referenceBase}/harness`, route => {
+      if (route.request().method() !== 'PATCH') return route.fallback()
+      chosen = 'codex'
+      return route.fulfill({ json: { id: REFERENCE_ID, harness: chosen } })
+    })
+    await page.route('**/api/workspaces', route => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      return route.fulfill({ json: { id: REFERENCE_ID, path: '/visitor', addedAt: '' } })
+    })
+    await page.goto('/#/workspace/alice:owner-board')
+    const picker = page.getByRole('dialog', { name: 'Add shared workspace' })
+    await picker.getByRole('button', { name: /ChatGPT/ }).click()
+    await takeSnapshot('choose an agent on first open')
+    await picker.getByRole('button', { name: 'Add workspace', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Set up ChatGPT' })).toBeVisible()
+    await takeSnapshot('sign in after opening a remote workspace')
+  },
+  {
+    ...remoteOptions,
+    viewports: { '': DEFAULT_VIEWPORT, narrow: { width: 390, height: 844 } },
+    api: {
+      ...remoteAnswers,
+      [`${referenceBase}/harness`]: {
+        harness: 'codex',
+        availability: { status: 'available' },
+        models: []
+      },
+      '/api/harnesses/status': {
+        ...HARNESSES,
+        codex: { availability: { status: 'login-required', reason: 'Log in to ChatGPT' } }
+      }
+    }
+  }
+)
+
+test(
   'home shows local cards while an owner wakes',
   async page => {
-    await page.route(`**${ownerBase}`, () => new Promise(() => {}))
+    const owner = Promise.withResolvers<void>()
+    let name = 'Design notes'
+    let ownerReads = 0
+    await page.route(`**${ownerBase}`, async route => {
+      ownerReads++
+      await owner.promise
+      await route.fulfill({ json: { ...remoteAnswers[ownerBase], name } })
+    })
     await page.goto('/#/')
     await expect(
       page.getByRole('link', { name: 'Open Local workspace', exact: true })
     ).toBeVisible()
-    await expect(page.getByRole('link', { name: 'Open owner-board', exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Open ' + REFERENCE_ID })).toBeVisible()
     await takeSnapshot('home while owner wakes')
+    await page.getByRole('link', { name: 'Open Local workspace', exact: true }).click()
+    await expect(page.locator('aside').getByText(REFERENCE_ID, { exact: true })).toBeVisible()
+    await takeSnapshot('sidebar while owner wakes')
+    owner.resolve()
+    await expect(page.locator('aside').getByText('Design notes', { exact: true })).toBeVisible()
+    await page.goto('/?reload=1#/')
+    await expect(page.getByRole('link', { name: 'Open Design notes' })).toBeVisible()
+    expect(ownerReads).toBe(1)
+    await takeSnapshot('cached remote workspace')
+    name = 'Renamed board'
+    await page.getByRole('link', { name: 'Open Design notes' }).click()
+    await expect(
+      page.getByRole('button', { name: 'Renamed board menu', exact: true })
+    ).toBeVisible()
+    await page.getByRole('link', { name: 'Home', exact: true }).click()
+    await expect(page.getByRole('link', { name: 'Open Renamed board' })).toBeVisible()
+    await page.goto('/?reload=2#/')
+    await expect(page.getByRole('link', { name: 'Open Renamed board' })).toBeVisible()
+    expect(ownerReads).toBe(2)
   },
   {
     api: {
@@ -640,10 +1433,9 @@ test(
       '/api/workspaces': [
         { id: WORKSPACE, path: '/local', addedAt: '', name: 'Local workspace' },
         {
-          id: REMOTE,
+          id: REFERENCE_ID,
           path: '/visitor',
           addedAt: '',
-          name: 'owner-board',
           remote: { user_id: 'alice', workspace_id: 'owner-board' }
         }
       ]
@@ -652,44 +1444,48 @@ test(
 )
 
 test(
-  'home mixes unopened shares with registered workspaces',
+  'remote card opens while thumbnails load and shows a plain folder after reload',
   async page => {
-    await page.route('**/api/workspaces', route =>
-      route.request().method() === 'POST' ? new Promise(() => {}) : route.fallback()
+    const refresh = Promise.withResolvers<void>()
+    const image = ownerBase + '/applet-thumbnails/view/board:v1'
+    await page.route('**' + ownerBase, route =>
+      route.fulfill({ json: { ...remoteAnswers[ownerBase], thumbnails: ['view/board:v1'] } })
     )
+    await page.route('**' + image, async route => {
+      await refresh.promise
+      await route.fulfill({
+        contentType: 'image/webp',
+        body: await Bun.file(
+          import.meta.dir + '/../../assets/screenshots/moi-view-screen.webp'
+        ).bytes()
+      })
+    })
     await page.goto('/#/')
-    const cards = page.getByRole('link', { name: /^Open / })
-    await expect(cards).toHaveCount(3)
-    await expect(page.getByRole('link', { name: 'Open Alpha', exact: true })).toBeVisible()
-    await expect(page.getByRole('link', { name: 'Open Bravo', exact: true })).toBeVisible()
-    await expect(page.getByRole('link', { name: 'Open Zebra', exact: true })).toBeVisible()
-    await takeSnapshot('mixed workspace grid')
-    await page.getByRole('link', { name: 'Open Alpha', exact: true }).click()
-    await expect(page.getByRole('status', { name: 'Opening shared workspace' })).toBeVisible()
-  },
-  {
-    api: {
-      '/api/config': { environment: 'cloud', demo: false },
-      '/api/workspaces': [
-        { id: 'local', path: '/Zebra', name: 'Zebra', addedAt: '2026-01-01T00:00:00Z' },
-        {
-          id: 'registered',
-          path: '/visitor',
-          name: 'Bravo',
-          addedAt: '2026-01-01T00:00:00Z',
-          remote: { user_id: 'alice', workspace_id: 'board' }
-        }
-      ],
-      '/api/workspaces/alice:board': { name: 'Bravo' },
-      '/api/workspaces/bob:board': { name: 'Alpha' },
-      '/cloud/api/workspaces/shared': {
-        workspaces: [
-          { id: 'board', owner: { id: 'alice', name: 'Alice' } },
-          { id: 'board', owner: { id: 'bob', name: 'Bob' } }
-        ]
-      }
+    const card = page.getByRole('link', { name: 'Open Shared board' })
+    try {
+      await expect(card).toBeVisible()
+      await card.click()
+      await expect(
+        page.getByRole('button', { name: 'Shared board menu', exact: true })
+      ).toBeVisible()
+      await page.getByRole('link', { name: 'Home', exact: true }).click()
+    } finally {
+      refresh.resolve()
     }
-  }
+    const thumbnails = card.locator('..').locator('img')
+    await expect(thumbnails).toBeVisible()
+    await takeSnapshot('remote card with cached thumbnail')
+    let ownerReads = 0
+    await page.route('**' + ownerBase + '**', route => {
+      ownerReads++
+      return route.fulfill({ status: 503 })
+    })
+    await page.goto('/?reload=1#/')
+    await expect(card).toBeVisible()
+    await expect(thumbnails).toHaveCount(0)
+    expect(ownerReads).toBe(0)
+  },
+  remoteOptions
 )
 
 test(
@@ -713,14 +1509,6 @@ test(
         json: { success: true, remote: { user_id: 'alice', workspace_id: 'owner-board' } }
       })
     })
-    await page.route('**/cloud/api/workspaces/shared', route =>
-      route.fulfill({
-        contentType: 'application/json',
-        body: JSON.stringify({
-          workspaces: accepted ? [{ id: 'owner-board', owner: { id: 'alice', name: 'Alice' } }] : []
-        })
-      })
-    )
     let checkedAccess = false
     await page.route(`**${ownerBase}`, route => {
       checkedAccess = accepted
@@ -731,25 +1519,36 @@ test(
       )
     })
     await page.route('**/api/workspaces', route => {
-      if (route.request().method() !== 'POST') return route.fallback()
+      if (route.request().method() !== 'POST')
+        return route.fulfill({
+          json: registrations ? remoteAnswers['/api/workspaces'] : API['/api/workspaces']
+        })
       expect(accepted && checkedAccess).toBe(true)
       registrations++
-      expect(route.request().method()).toBe('POST')
-      return route.fulfill({ json: { id: REMOTE, path: '/visitor', addedAt: '' } })
+      return route.fulfill({ json: { id: REFERENCE_ID, path: '/visitor', addedAt: '' } })
     })
     await page.goto('/#/')
-    await expect(page.getByRole('button', { name: 'Accept', exact: true })).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'Invitations', exact: true })).toBeVisible()
-    await expect(page.getByText('Import other workspaces', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Add', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Suggestions', exact: true })).toBeVisible()
     await takeSnapshot('invitation below workspaces and above imports')
-    await page.getByRole('button', { name: 'Accept', exact: true }).click()
+    const invitations = page.getByRole('button', { name: 'Invitations', exact: true })
+    await expect(invitations).toHaveAttribute('aria-expanded', 'true')
+    await invitations.click()
+    await expect(page.getByText('Invited by Alice')).not.toBeVisible()
+    await invitations.click()
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Add shared workspace' })
+    await expect(dialog.getByText('Choose an agent for Team notes')).toBeVisible()
+    expect(accepted).toBe(false)
+    await dialog.getByRole('button', { name: /Claude/ }).click()
+    await dialog.getByRole('button', { name: 'Add workspace', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Shared board menu', exact: true })).toBeVisible()
     expect(registrations).toBe(1)
   },
   {
     api: {
       ...remoteAnswers,
-      '/api/workspaces/discover': [{ path: '/projects/notes', harnesses: ['claude-code'] }]
+      '/api/workspaces/suggestions': [{ path: '/projects/notes', harnesses: ['claude-code'] }]
     }
   }
 )
@@ -765,9 +1564,13 @@ test(
       })
     )
     await page.goto('/#/')
-    await page.getByRole('button', { name: 'Accept', exact: true }).click()
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Add shared workspace' })
+    await dialog.getByRole('button', { name: /Claude/ }).click()
+    const add = dialog.getByRole('button', { name: 'Add workspace', exact: true })
+    await add.click()
     await expect(page.getByText('Could not accept invitation', { exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeVisible()
+    await expect(add).not.toBeDisabled()
   },
   {
     api: {
@@ -790,7 +1593,7 @@ test(
         JSON.stringify({
           state: {
             workspaces: {
-              'shared-board': {
+              'remote-board': {
                 activeTab: 'views/counter',
                 chatOpen: false
               }

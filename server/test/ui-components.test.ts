@@ -146,7 +146,7 @@ describe('catalog', () => {
   })
 
   test('uses the final registry address segment for installed files', () => {
-    expect(registryItemName('molefrog/moi/drawer#v1.0.0')).toBe('drawer')
+    expect(registryItemName('moi-computer/moi/drawer#v1.0.0')).toBe('drawer')
     expect(uiComponentFiles('drawer')).toEqual(['drawer.tsx'])
     expect(uiComponentFiles('card')).toEqual(['card.tsx'])
     expect(uiComponentFiles('data-table')).toEqual(['table.tsx'])

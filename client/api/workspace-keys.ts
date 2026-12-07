@@ -1,8 +1,10 @@
+// Outside `workspaceKeys.all` on purpose: trash changes without any
+// per-workspace query needing a refetch.
+export const trashedWorkspacesKey = ['trashed-workspaces'] as const
+
 export const workspaceKeys = {
   all: ['workspaces'] as const,
-  discover: ['workspaces', 'discover'] as const,
-  // Every workspace's home-card preview, fetched in one batch.
-  previews: ['workspaces', 'previews'] as const,
+  suggestions: ['workspaces', 'suggestions'] as const,
   layout: (id: string) => ['workspaces', 'layout', id] as const,
   widgets: (id: string) => ['workspaces', 'widgets', id] as const,
   appletThumbnails: (id: string) => ['workspaces', 'applet-thumbnails', id] as const,
