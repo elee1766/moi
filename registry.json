@@ -7,7 +7,7 @@
       "name": "accordion",
       "type": "registry:ui",
       "dependencies": ["@base-ui/react", "@tabler/icons-react"],
-      "registryDependencies": ["molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/accordion.tsx",
@@ -21,7 +21,7 @@
       "name": "alert",
       "type": "registry:ui",
       "dependencies": ["class-variance-authority"],
-      "registryDependencies": ["molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/alert.tsx",
@@ -36,9 +36,9 @@
       "type": "registry:ui",
       "dependencies": ["@base-ui/react"],
       "registryDependencies": [
-        "molefrog/moi/button",
-        "molefrog/moi/utils",
-        "molefrog/moi/scoped-portal"
+        "moi-computer/moi/button",
+        "moi-computer/moi/utils",
+        "moi-computer/moi/scoped-portal"
       ],
       "files": [
         {
@@ -66,7 +66,7 @@
       "name": "attachment",
       "type": "registry:ui",
       "dependencies": ["@base-ui/react", "class-variance-authority"],
-      "registryDependencies": ["molefrog/moi/button", "molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/button", "moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/attachment.tsx",
@@ -80,7 +80,7 @@
       "name": "avatar",
       "type": "registry:ui",
       "dependencies": ["@base-ui/react"],
-      "registryDependencies": ["molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/avatar.tsx",
@@ -94,7 +94,7 @@
       "name": "badge",
       "type": "registry:ui",
       "dependencies": ["@base-ui/react", "class-variance-authority"],
-      "registryDependencies": ["molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/badge.tsx",
@@ -110,7 +110,7 @@
       "title": "Button",
       "description": "The button: variants, sizes, icon support",
       "dependencies": ["@base-ui/react", "class-variance-authority"],
-      "registryDependencies": ["molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/button.tsx",
@@ -122,7 +122,7 @@
       "name": "button-group",
       "type": "registry:ui",
       "dependencies": ["@base-ui/react", "class-variance-authority"],
-      "registryDependencies": ["molefrog/moi/separator", "molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/separator", "moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/button-group.tsx",
@@ -136,7 +136,7 @@
       "name": "calendar",
       "type": "registry:ui",
       "dependencies": ["@tabler/icons-react", "date-fns", "react-day-picker@latest"],
-      "registryDependencies": ["molefrog/moi/button", "molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/button", "moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/calendar.tsx",
@@ -149,7 +149,7 @@
     {
       "name": "card",
       "type": "registry:ui",
-      "registryDependencies": ["molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/card.tsx",
@@ -163,7 +163,7 @@
       "name": "carousel",
       "type": "registry:ui",
       "dependencies": ["@tabler/icons-react", "embla-carousel-react"],
-      "registryDependencies": ["molefrog/moi/button", "molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/button", "moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/carousel.tsx",
@@ -177,7 +177,7 @@
       "name": "chart",
       "type": "registry:ui",
       "dependencies": ["recharts@3.8.0"],
-      "registryDependencies": ["molefrog/moi/card", "molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/card", "moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/chart.tsx",
@@ -191,7 +191,7 @@
       "name": "checkbox",
       "type": "registry:ui",
       "dependencies": ["@base-ui/react", "@tabler/icons-react"],
-      "registryDependencies": ["molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/checkbox.tsx",
@@ -219,10 +219,10 @@
       "type": "registry:ui",
       "dependencies": ["@base-ui/react", "@tabler/icons-react"],
       "registryDependencies": [
-        "molefrog/moi/button",
-        "molefrog/moi/input-group",
-        "molefrog/moi/utils",
-        "molefrog/moi/scoped-portal"
+        "moi-computer/moi/button",
+        "moi-computer/moi/input-group",
+        "moi-computer/moi/utils",
+        "moi-computer/moi/scoped-portal"
       ],
       "files": [
         {
@@ -237,7 +237,7 @@
       "name": "context-menu",
       "type": "registry:ui",
       "dependencies": ["@base-ui/react", "@tabler/icons-react"],
-      "registryDependencies": ["molefrog/moi/utils", "molefrog/moi/scoped-portal"],
+      "registryDependencies": ["moi-computer/moi/utils", "moi-computer/moi/scoped-portal"],
       "files": [
         {
           "path": "ui-components/context-menu.tsx",
@@ -251,7 +251,7 @@
       "name": "data-table",
       "type": "registry:block",
       "dependencies": ["@tanstack/react-table"],
-      "registryDependencies": ["molefrog/moi/table"],
+      "registryDependencies": ["moi-computer/moi/table"],
       "title": "Data Table",
       "description": "Sortable, filterable table pattern built on Table and TanStack Table"
     },
@@ -259,9 +259,9 @@
       "name": "date-picker",
       "type": "registry:block",
       "registryDependencies": [
-        "molefrog/moi/calendar",
-        "molefrog/moi/popover",
-        "molefrog/moi/button"
+        "moi-computer/moi/calendar",
+        "moi-computer/moi/popover",
+        "moi-computer/moi/button"
       ],
       "title": "Date Picker",
       "description": "Date picker pattern built from Calendar, Popover, and Button"
@@ -271,9 +271,9 @@
       "type": "registry:ui",
       "dependencies": ["@base-ui/react", "@tabler/icons-react"],
       "registryDependencies": [
-        "molefrog/moi/button",
-        "molefrog/moi/utils",
-        "molefrog/moi/scoped-portal"
+        "moi-computer/moi/button",
+        "moi-computer/moi/utils",
+        "moi-computer/moi/scoped-portal"
       ],
       "files": [
         {
@@ -290,7 +290,7 @@
       "title": "Drawer",
       "description": "Right-side detail panel scoped to the current view",
       "dependencies": ["@base-ui/react", "@tabler/icons-react"],
-      "registryDependencies": ["molefrog/moi/button", "molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/button", "moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/drawer.tsx",
@@ -302,7 +302,7 @@
       "name": "dropdown-menu",
       "type": "registry:ui",
       "dependencies": ["@base-ui/react", "@tabler/icons-react"],
-      "registryDependencies": ["molefrog/moi/utils", "molefrog/moi/scoped-portal"],
+      "registryDependencies": ["moi-computer/moi/utils", "moi-computer/moi/scoped-portal"],
       "files": [
         {
           "path": "ui-components/dropdown-menu.tsx",
@@ -317,9 +317,9 @@
       "type": "registry:ui",
       "dependencies": ["class-variance-authority"],
       "registryDependencies": [
-        "molefrog/moi/label",
-        "molefrog/moi/separator",
-        "molefrog/moi/utils"
+        "moi-computer/moi/label",
+        "moi-computer/moi/separator",
+        "moi-computer/moi/utils"
       ],
       "files": [
         {
@@ -334,7 +334,7 @@
       "name": "hover-card",
       "type": "registry:ui",
       "dependencies": ["@base-ui/react"],
-      "registryDependencies": ["molefrog/moi/utils", "molefrog/moi/scoped-portal"],
+      "registryDependencies": ["moi-computer/moi/utils", "moi-computer/moi/scoped-portal"],
       "files": [
         {
           "path": "ui-components/hover-card.tsx",
@@ -348,7 +348,7 @@
       "name": "input",
       "type": "registry:ui",
       "dependencies": ["@base-ui/react"],
-      "registryDependencies": ["molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/input.tsx",
@@ -363,10 +363,10 @@
       "type": "registry:ui",
       "dependencies": ["class-variance-authority"],
       "registryDependencies": [
-        "molefrog/moi/button",
-        "molefrog/moi/input",
-        "molefrog/moi/textarea",
-        "molefrog/moi/utils"
+        "moi-computer/moi/button",
+        "moi-computer/moi/input",
+        "moi-computer/moi/textarea",
+        "moi-computer/moi/utils"
       ],
       "files": [
         {
@@ -380,7 +380,7 @@
     {
       "name": "kbd",
       "type": "registry:ui",
-      "registryDependencies": ["molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/kbd.tsx",
@@ -393,7 +393,7 @@
     {
       "name": "label",
       "type": "registry:ui",
-      "registryDependencies": ["molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/label.tsx",
@@ -407,7 +407,7 @@
       "name": "pagination",
       "type": "registry:ui",
       "dependencies": ["@tabler/icons-react"],
-      "registryDependencies": ["molefrog/moi/button", "molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/button", "moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/pagination.tsx",
@@ -421,7 +421,7 @@
       "name": "popover",
       "type": "registry:ui",
       "dependencies": ["@base-ui/react"],
-      "registryDependencies": ["molefrog/moi/utils", "molefrog/moi/scoped-portal"],
+      "registryDependencies": ["moi-computer/moi/utils", "moi-computer/moi/scoped-portal"],
       "files": [
         {
           "path": "ui-components/popover.tsx",
@@ -435,7 +435,7 @@
       "name": "progress",
       "type": "registry:ui",
       "dependencies": ["@base-ui/react"],
-      "registryDependencies": ["molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/progress.tsx",
@@ -449,7 +449,7 @@
       "name": "radio-group",
       "type": "registry:ui",
       "dependencies": ["@base-ui/react"],
-      "registryDependencies": ["molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/radio-group.tsx",
@@ -463,7 +463,7 @@
       "name": "resizable",
       "type": "registry:ui",
       "dependencies": ["react-resizable-panels"],
-      "registryDependencies": ["molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/resizable.tsx",
@@ -477,7 +477,7 @@
       "name": "select",
       "type": "registry:ui",
       "dependencies": ["@base-ui/react", "@tabler/icons-react"],
-      "registryDependencies": ["molefrog/moi/utils", "molefrog/moi/scoped-portal"],
+      "registryDependencies": ["moi-computer/moi/utils", "moi-computer/moi/scoped-portal"],
       "files": [
         {
           "path": "ui-components/select.tsx",
@@ -491,7 +491,7 @@
       "name": "separator",
       "type": "registry:ui",
       "dependencies": ["@base-ui/react"],
-      "registryDependencies": ["molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/separator.tsx",
@@ -504,7 +504,7 @@
     {
       "name": "skeleton",
       "type": "registry:ui",
-      "registryDependencies": ["molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/skeleton.tsx",
@@ -518,7 +518,7 @@
       "name": "slider",
       "type": "registry:ui",
       "dependencies": ["@base-ui/react"],
-      "registryDependencies": ["molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/slider.tsx",
@@ -532,7 +532,7 @@
       "name": "spinner",
       "type": "registry:ui",
       "dependencies": ["@tabler/icons-react"],
-      "registryDependencies": ["molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/spinner.tsx",
@@ -546,7 +546,7 @@
       "name": "switch",
       "type": "registry:ui",
       "dependencies": ["@base-ui/react"],
-      "registryDependencies": ["molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/switch.tsx",
@@ -559,7 +559,7 @@
     {
       "name": "table",
       "type": "registry:ui",
-      "registryDependencies": ["molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/table.tsx",
@@ -573,7 +573,7 @@
       "name": "tabs",
       "type": "registry:ui",
       "dependencies": ["@base-ui/react", "class-variance-authority"],
-      "registryDependencies": ["molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/tabs.tsx",
@@ -586,7 +586,7 @@
     {
       "name": "textarea",
       "type": "registry:ui",
-      "registryDependencies": ["molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/textarea.tsx",
@@ -600,7 +600,7 @@
       "name": "toggle",
       "type": "registry:ui",
       "dependencies": ["@base-ui/react", "class-variance-authority"],
-      "registryDependencies": ["molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/toggle.tsx",
@@ -614,7 +614,7 @@
       "name": "toggle-group",
       "type": "registry:ui",
       "dependencies": ["@base-ui/react", "class-variance-authority"],
-      "registryDependencies": ["molefrog/moi/toggle", "molefrog/moi/utils"],
+      "registryDependencies": ["moi-computer/moi/toggle", "moi-computer/moi/utils"],
       "files": [
         {
           "path": "ui-components/toggle-group.tsx",
@@ -628,7 +628,7 @@
       "name": "tooltip",
       "type": "registry:ui",
       "dependencies": ["@base-ui/react"],
-      "registryDependencies": ["molefrog/moi/utils", "molefrog/moi/scoped-portal"],
+      "registryDependencies": ["moi-computer/moi/utils", "moi-computer/moi/scoped-portal"],
       "files": [
         {
           "path": "ui-components/tooltip.tsx",
