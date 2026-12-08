@@ -35,6 +35,9 @@ export type AcpAgentEntry = {
   command: string
   args: string[]
   env?: Record<string, string>
+  // ACP auth method id to select after initialize (`authMethods` in the
+  // agent's initialize response), e.g. "gemini-api-key".
+  auth?: string
   // Set for a registry binary: `command` is inside an archive fetched on first start.
   download?: RegistryLaunch['download']
 }
@@ -109,7 +112,8 @@ function resolveCommandEntry(entry: ListedAgent): AcpAgentEntry | null {
     args: entry.args ?? [],
     ...(entry.description && { description: entry.description }),
     ...(entry.icon && { icon: entry.icon }),
-    ...(entry.env && { env: entry.env })
+    ...(entry.env && { env: entry.env }),
+    ...(entry.auth && { auth: entry.auth })
   }
 }
 
@@ -143,6 +147,7 @@ function resolveRegistryEntry(entry: ListedAgent, registry: RegistryAgent[]): Ac
     }),
     ...((entry.icon ?? agent.icon) && { icon: entry.icon ?? agent.icon }),
     ...(env && { env }),
+    ...(entry.auth && { auth: entry.auth }),
     ...(!entry.command && launch.download && { download: launch.download })
   }
 }
@@ -200,6 +205,8 @@ function entryProblem(item: unknown): string | null {
   if (entry.description !== undefined && typeof entry.description !== 'string')
     return '"description" must be a string'
   if (entry.icon !== undefined && typeof entry.icon !== 'string') return '"icon" must be a string'
+  if (entry.auth !== undefined && (typeof entry.auth !== 'string' || !entry.auth))
+    return '"auth" must be an auth method id'
   if (
     entry.args !== undefined &&
     !(Array.isArray(entry.args) && entry.args.every(a => typeof a === 'string'))

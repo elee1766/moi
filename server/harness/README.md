@@ -137,6 +137,11 @@ harness are built on it:
   its binary archive, downloaded (and checked against the registry's sha256)
   into `acp-agents/<id>/<version>/` in the data dir on first start.
 
+  An agent that needs an auth method picked before it opens sessions (the
+  registry's Antigravity build asks for one) takes `"auth": "<method id>"`,
+  which Moi sends with `authenticate` after `initialize`. An installed CLI
+  that keeps its own login, such as `agy acp`, needs no entry option.
+
   The generic adapter forces no session mode: it approves permission requests
   (moi's trust model), takes image support from `promptCapabilities.image`, and
   reads models from a `model`-category session config option, switching them

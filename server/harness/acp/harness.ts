@@ -144,7 +144,8 @@ export function acpAgentHarness(harness: AcpHarnessType, agent: AcpAgentEntry): 
           command,
           args: agent.args,
           workspacePath: ctx.workspacePath,
-          ...(agent.env ? { env: agent.env } : {})
+          ...(agent.env ? { env: agent.env } : {}),
+          ...(agent.auth ? { authMethod: agent.auth } : {})
         }
       }
     }
