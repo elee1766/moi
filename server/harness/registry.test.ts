@@ -3,20 +3,20 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { allHarnesses, harnessFor, isHarnessType } from './registry'
-import { acpAgentsPath, setAcpAgentsPath } from './acp/agents'
+import { setAppSettingsDir } from '../app-settings'
+import { DATA_DIR } from '../data-dir'
 import { runClaudeAction } from './claude-code/run-action'
 import { runCodexAction } from './codex/run-action'
 import { z } from 'zod'
 
-const defaultAgentsPath = acpAgentsPath()
-afterEach(() => setAcpAgentsPath(defaultAgentsPath))
+afterEach(() => setAppSettingsDir(DATA_DIR))
 
 test('ACP agents from the agent list register as acp:<id> harnesses', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'acp-agents-'))
   try {
-    setAcpAgentsPath(join(dir, 'acp-agents.json'))
+    setAppSettingsDir(dir)
     await writeFile(
-      acpAgentsPath(),
+      join(dir, 'settings.json'),
       JSON.stringify({
         agents: [
           { id: 'sh-agent', name: 'Shell agent', command: 'sh', args: ['-c', 'true'] },

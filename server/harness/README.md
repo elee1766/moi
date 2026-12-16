@@ -109,43 +109,14 @@ Current harnesses:
 implementation of the Agent Client Protocol (stdio JSON-RPC). Two kinds of
 harness are built on it:
 
-- **ACP agents** that follow the spec need no code. Each entry in
-  `acp-agents.json` in the data dir becomes the harness `acp:<id>`, built by
-  `acpAgentHarness` and listed by the registry next to the built-in ones. The
-  status endpoint carries the entry's name, description and icon, so the client
-  shows it without a static label:
-
-  ```json
-  {
-    "agents": [
-      { "id": "towa", "name": "towa", "command": "towa", "args": ["serve"] },
-      {
-        "id": "gemini",
-        "name": "Gemini CLI",
-        "command": "npx",
-        "args": ["-y", "@google/gemini-cli", "--acp"]
-      }
-    ]
-  }
-  ```
-
-  An entry can name an agent from the public
-  [ACP registry](https://agentclientprotocol.com/registry) instead of a
-  command (`{ "registry": "opencode" }`), and override its fields. Moi caches
-  the registry in `acp-registry.json` in the data dir, refreshes it in the
-  background once a day, and launches the agent through `npx` or `uvx`, or from
-  its binary archive, downloaded (and checked against the registry's sha256)
-  into `acp-agents/<id>/<version>/` in the data dir on first start.
-
-  An agent that needs an auth method picked before it opens sessions (the
-  registry's Antigravity build asks for one) takes `"auth": "<method id>"`,
-  which Moi sends with `authenticate` after `initialize`. An installed CLI
-  that keeps its own login, such as `agy acp`, needs no entry option.
-
-  The generic adapter forces no session mode: it approves permission requests
-  (moi's trust model), takes image support from `promptCapabilities.image`, and
-  reads models from a `model`-category session config option, switching them
-  with `session/set_config_option`.
+- **ACP agents** that follow the spec need no code. Each entry in the
+  `agents` list of `settings.json` in the data dir becomes the harness
+  `acp:<id>`, built by `acpAgentHarness`. `moi agents` adds and removes
+  entries. Adding an agent from the
+  [ACP registry](https://agentclientprotocol.com/registry) installs its pinned
+  version into `acp-agents/<id>/<version>/` in the data dir; the server never
+  fetches the registry or downloads an agent. An entry can set `"auth"` to an
+  ACP auth method id, sent with `authenticate` after `initialize`.
 
 - **Agents with protocol quirks** get a provider folder that builds a harness
   with `createAcpHarness` and overrides only what differs. `hermes/` is one: it
@@ -160,8 +131,8 @@ acp/                  provider-agnostic protocol
   adapter.ts          session/update → Turn/ToolCall (+ chunk accumulation)
   session.ts          per-session state machine, driven by AcpProviderConfig
   discovery.ts        session/list, model catalog, home-card preview
-  agents.ts           the user's agent list (acp-agents.json)
-  registry-agents.ts  ACP registry cache, launch specs, binary downloads
+  agents.ts           the user's agent list (settings.json `agents`)
+  registry-agents.ts  ACP registry install, used by `moi agents add`
   harness.ts          createAcpHarness, acpAgentHarness
 hermes/               provider specifics only
   discovery.ts        profile discovery (the importable "agents")

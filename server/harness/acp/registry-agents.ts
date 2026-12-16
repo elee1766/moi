@@ -1,21 +1,15 @@
-// The public ACP registry (https://agentclientprotocol.com/registry). An entry
-// in the agent list can name a registry agent instead of a command:
-//
-//   { "agents": [{ "registry": "gemini" }] }
-//
-// moi then launches it the way the registry says: through npx or uvx, or from
-// the platform's binary archive, downloaded into the data dir on first start.
-// The registry is cached in the data dir and refreshed in the background once
-// a day, so a lookup never waits on the network.
-import { chmodSync, existsSync, readFileSync, statSync } from 'node:fs'
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, sep } from 'node:path'
+// The public ACP registry (https://agentclientprotocol.com/registry), used by
+// `moi agents add` only. Adding a registry agent installs its pinned version
+// into `acp-agents/<id>/<version>/` in the data dir and stores the resulting
+// command in the agent list, so the server never fetches or downloads code.
+import { chmodSync, existsSync, readFileSync } from 'node:fs'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { basename, join, sep } from 'node:path'
 
 import { DATA_DIR } from '../../data-dir'
-import { debug } from '../../debug'
+import type { AcpAgentEntry } from './agents'
 
 const REGISTRY_URL = 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json'
-const MAX_AGE_MS = 24 * 60 * 60 * 1000
 const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/
 
 type Launch = { args?: string[]; env?: Record<string, string> }
@@ -35,68 +29,19 @@ export type RegistryAgent = {
   }
 }
 
-// How to start a registry agent on this machine. `download` is set when the
-// command is a path inside an archive that may not be downloaded yet.
-export type RegistryLaunch = {
-  command: string
-  args: string[]
-  env?: Record<string, string>
-  download?: { url: string; sha256?: string; dir: string }
-}
+// How an agent gets onto this machine. `command` is where it will be once
+// installed; npm packages name their executable only after install.
+export type RegistryInstall =
+  | { kind: 'binary'; dir: string; command: string; target: BinaryTarget }
+  | { kind: 'npm' | 'uv'; dir: string; target: PackageTarget }
 
-let cachePath = join(DATA_DIR, 'acp-registry.json')
-let agentsDir = join(DATA_DIR, 'acp-agents')
-let cache: { mtimeMs: number; agents: RegistryAgent[] } | null = null
-let refreshing: Promise<void> | null = null
+const agentsDir = () => join(DATA_DIR, 'acp-agents')
 
-// Test seam.
-export function setAcpRegistryPaths(paths: { cache: string; agents: string }): void {
-  cachePath = paths.cache
-  agentsDir = paths.agents
-  cache = null
-}
-
-// The cached registry. A missing or day-old cache starts a background refresh
-// and answers with what it has.
-export function registryAgents(): RegistryAgent[] {
-  let mtimeMs: number
-  try {
-    mtimeMs = statSync(cachePath).mtimeMs
-  } catch {
-    void refreshAcpRegistry()
-    return []
-  }
-  if (Date.now() - mtimeMs > MAX_AGE_MS) void refreshAcpRegistry()
-  if (cache?.mtimeMs !== mtimeMs) {
-    try {
-      const raw = JSON.parse(readFileSync(cachePath, 'utf8')) as { agents?: RegistryAgent[] }
-      cache = { mtimeMs, agents: Array.isArray(raw.agents) ? raw.agents : [] }
-    } catch (err) {
-      debug(`acp registry cache unreadable: ${err instanceof Error ? err.message : err}`)
-      cache = { mtimeMs, agents: [] }
-    }
-  }
-  return cache.agents
-}
-
-export function refreshAcpRegistry(): Promise<void> {
-  refreshing ??= (async () => {
-    try {
-      const res = await fetch(REGISTRY_URL, { signal: AbortSignal.timeout(30_000) })
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const body = await res.text()
-      JSON.parse(body) // refuse to cache something that is not JSON
-      await mkdir(dirname(cachePath), { recursive: true })
-      const tmp = `${cachePath}.${process.pid}.tmp`
-      await writeFile(tmp, body)
-      await rename(tmp, cachePath)
-    } catch (err) {
-      debug(`acp registry refresh failed: ${err instanceof Error ? err.message : err}`)
-    } finally {
-      refreshing = null
-    }
-  })()
-  return refreshing
+export async function fetchAcpRegistry(): Promise<RegistryAgent[]> {
+  const res = await fetch(REGISTRY_URL, { signal: AbortSignal.timeout(30_000) })
+  if (!res.ok) throw new Error(`Could not load the ACP registry: HTTP ${res.status}`)
+  const body = (await res.json()) as { agents?: RegistryAgent[] }
+  return Array.isArray(body.agents) ? body.agents : []
 }
 
 // The registry's platform key for this machine (glibc builds on Linux).
@@ -107,47 +52,110 @@ function platformKey(): string {
   return `${os}-${arch}`
 }
 
-// npx and uvx come first: they need no download and update themselves. Null
-// when the agent ships nothing for this platform.
-export function registryLaunch(agent: RegistryAgent): RegistryLaunch | null {
-  const { npx, uvx, binary } = agent.distribution
-  if (npx) {
-    return { command: 'npx', args: ['-y', npx.package, ...(npx.args ?? [])], env: npx.env }
-  }
-  if (uvx) return { command: 'uvx', args: [uvx.package, ...(uvx.args ?? [])], env: uvx.env }
-  const target = binary?.[platformKey()]
+// A platform binary comes first: it needs no Node.js or uv. Null when the
+// agent ships nothing for this platform.
+export function registryInstall(agent: RegistryAgent): RegistryInstall | null {
   // Both name a directory under the data dir.
-  if (!target || !SAFE_SEGMENT.test(agent.id) || !SAFE_SEGMENT.test(agent.version)) return null
-  const dir = join(agentsDir, agent.id, agent.version)
-  const command = join(dir, target.cmd)
-  if (!command.startsWith(dir + sep)) return null // cmd must stay inside the archive
-  return {
-    command,
-    args: target.args ?? [],
-    env: target.env,
-    download: { url: target.archive, sha256: target.sha256, dir }
+  if (!SAFE_SEGMENT.test(agent.id) || !SAFE_SEGMENT.test(agent.version)) return null
+  const dir = join(agentsDir(), agent.id, agent.version)
+  const { binary, npx, uvx } = agent.distribution
+  const target = binary?.[platformKey()]
+  if (target) {
+    const command = join(dir, target.cmd)
+    if (!command.startsWith(dir + sep)) return null // cmd must stay inside the archive
+    return { kind: 'binary', dir, command, target }
   }
+  if (npx) return { kind: 'npm', dir, target: npx }
+  if (uvx) return { kind: 'uv', dir, target: uvx }
+  return null
 }
 
-const downloads = new Map<string, Promise<void>>()
-
-// Download and unpack a binary agent once per version. The archive is checked
-// against the registry's sha256 when it gives one.
-export function ensureAgentDownloaded(launch: RegistryLaunch): Promise<void> {
-  const { download } = launch
-  if (!download || existsSync(launch.command)) return Promise.resolve()
-  let pending = downloads.get(download.dir)
-  if (!pending) {
-    pending = downloadAgent(launch.command, download).finally(() => downloads.delete(download.dir))
-    downloads.set(download.dir, pending)
-  }
-  return pending
+// The installed executable, or null when the agent is not installed yet.
+export function installedCommand(install: RegistryInstall): string | null {
+  const command =
+    install.kind === 'binary'
+      ? install.command
+      : install.kind === 'uv'
+        ? join(install.dir, 'bin', packageName(install.target.package))
+        : npmBin(install.dir, install.target.package)
+  return command && existsSync(command) ? command : null
 }
 
-async function downloadAgent(
-  command: string,
-  { url, sha256, dir }: NonNullable<RegistryLaunch['download']>
-): Promise<void> {
+// Install once per version, then return the agent-list fields that launch it.
+export async function installRegistryAgent(
+  agent: RegistryAgent,
+  install: RegistryInstall
+): Promise<Pick<AcpAgentEntry, 'command' | 'args' | 'env'>> {
+  let command = installedCommand(install)
+  if (!command) {
+    await rm(install.dir, { recursive: true, force: true })
+    await mkdir(install.dir, { recursive: true })
+    try {
+      command = await runInstall(install)
+    } catch (err) {
+      await rm(install.dir, { recursive: true, force: true })
+      throw err
+    }
+  }
+  const { args = [], env } = install.target
+  return { command, args, ...(env && { env }) }
+}
+
+async function runInstall(install: RegistryInstall): Promise<string> {
+  const { dir } = install
+  if (install.kind === 'binary') {
+    await downloadBinary(install.target, dir, install.command)
+    return install.command
+  }
+  if (install.kind === 'npm') {
+    await run([
+      'npm',
+      'install',
+      '--prefix',
+      dir,
+      '--no-audit',
+      '--no-fund',
+      install.target.package
+    ])
+    const command = npmBin(dir, install.target.package)
+    if (!command) throw new Error(`${install.target.package} has no executable to run`)
+    return command
+  }
+  await run(['uv', 'tool', 'install', install.target.package], {
+    UV_TOOL_DIR: join(dir, 'tools'),
+    UV_TOOL_BIN_DIR: join(dir, 'bin')
+  })
+  const command = join(dir, 'bin', packageName(install.target.package))
+  if (!existsSync(command)) throw new Error(`${install.target.package} did not install ${command}`)
+  return command
+}
+
+// `@scope/name@1.2.3` → `@scope/name`; `name==1.2.3` → `name`.
+function packageName(spec: string): string {
+  const at = spec.lastIndexOf('@')
+  const name = at > 0 ? spec.slice(0, at) : spec
+  return name.split(/[=<>~!]/)[0]!
+}
+
+// The executable npx would pick: the package's only bin, or the one named
+// after the package.
+function npmBin(dir: string, spec: string): string | null {
+  const name = packageName(spec)
+  let bin: unknown
+  try {
+    bin = JSON.parse(readFileSync(join(dir, 'node_modules', name, 'package.json'), 'utf8')).bin
+  } catch {
+    return null
+  }
+  const unscoped = name.split('/').pop()!
+  const names = typeof bin === 'string' ? [unscoped] : bin ? Object.keys(bin) : []
+  const pick = names.length === 1 ? names[0] : names.find(n => n === unscoped)
+  return pick ? join(dir, 'node_modules', '.bin', pick) : null
+}
+
+// The archive is checked against the registry's sha256 when it gives one.
+async function downloadBinary(target: BinaryTarget, dir: string, command: string): Promise<void> {
+  const { archive: url, sha256 } = target
   const res = await fetch(url)
   if (!res.ok) throw new Error(`Could not download ${url}: HTTP ${res.status}`)
   const bytes = new Uint8Array(await res.arrayBuffer())
@@ -156,37 +164,28 @@ async function downloadAgent(
     if (actual !== sha256.toLowerCase())
       throw new Error(`Checksum mismatch for ${url}: expected ${sha256}, got ${actual}`)
   }
-  // Unpack beside the final directory and move it in whole, so a failed or
-  // concurrent unpack never leaves a half-filled version directory.
-  const staging = `${dir}.${process.pid}.tmp`
-  await rm(staging, { recursive: true, force: true })
-  await mkdir(staging, { recursive: true })
-  try {
-    const name = basename(new URL(url).pathname)
-    const archive = join(staging, name)
-    await writeFile(archive, bytes)
-    if (/\.zip$/i.test(name)) await run(['unzip', '-q', archive, '-d', staging])
-    else if (/\.(tar\.gz|tgz|tar\.bz2|tar\.xz|tar)$/i.test(name))
-      await run(['tar', '-xf', archive, '-C', staging])
-    else await rename(archive, join(staging, basename(command)))
-    if (archive !== join(staging, basename(command))) await rm(archive, { force: true })
-    const unpacked = join(staging, command.slice(dir.length + 1))
-    if (!existsSync(unpacked)) throw new Error(`${url} does not contain ${basename(command)}`)
-    chmodSync(unpacked, 0o755)
-    await mkdir(dirname(dir), { recursive: true })
-    await rm(dir, { recursive: true, force: true })
-    await rename(staging, dir)
-  } catch (err) {
-    await rm(staging, { recursive: true, force: true })
-    throw err
-  }
+  const name = basename(new URL(url).pathname)
+  const archive = join(dir, `.download-${name}`)
+  await writeFile(archive, bytes)
+  if (/\.zip$/i.test(name)) await run(['unzip', '-q', archive, '-d', dir])
+  else if (/\.(tar\.gz|tgz|tar\.bz2|tar\.xz|tar)$/i.test(name))
+    await run(['tar', '-xf', archive, '-C', dir])
+  else await writeFile(command, bytes)
+  await rm(archive, { force: true })
+  if (!existsSync(command)) throw new Error(`${url} does not contain ${basename(command)}`)
+  chmodSync(command, 0o755)
 }
 
-async function run(cmd: string[]): Promise<void> {
-  const proc = Bun.spawn(cmd, { stdout: 'ignore', stderr: 'pipe' })
+async function run(cmd: string[], env?: Record<string, string>): Promise<void> {
+  if (!Bun.which(cmd[0]!)) throw new Error(`Installing this agent needs \`${cmd[0]}\` on PATH`)
+  const proc = Bun.spawn(cmd, {
+    stdout: 'ignore',
+    stderr: 'pipe',
+    ...(env && { env: { ...process.env, ...env } })
+  })
   const code = await proc.exited
   if (code !== 0) {
     const stderr = await new Response(proc.stderr).text()
-    throw new Error(`${cmd[0]} exited with ${code}: ${stderr.trim()}`)
+    throw new Error(`${cmd.join(' ')} exited with ${code}: ${stderr.trim()}`)
   }
 }

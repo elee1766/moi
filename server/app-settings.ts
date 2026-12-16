@@ -1,4 +1,5 @@
 import Conf from 'conf'
+import { join } from 'node:path'
 
 import type { AppSettings } from '@/lib/types'
 
@@ -33,8 +34,12 @@ export function pickAppSettingsPatch(body: Record<string, unknown>): AppSettings
   return picked as AppSettingsPatch
 }
 
+// `agents` is the ACP agent list (harness/acp/agents.ts). `moi agents` edits
+// it; the settings API neither returns nor changes it.
+type StoredSettings = AppSettings & { agents?: unknown[] }
+
 let _dir = DATA_DIR
-let _store: Conf<AppSettings> | null = null
+let _store: Conf<StoredSettings> | null = null
 
 // Test seam: point the store at a scratch dir (mirrors setSessionConfigPath).
 export function setAppSettingsDir(dir: string): void {
@@ -42,20 +47,39 @@ export function setAppSettingsDir(dir: string): void {
   _store = null
 }
 
-function store(): Conf<AppSettings> {
-  _store ??= new Conf<AppSettings>({
+function store(): Conf<StoredSettings> {
+  _store ??= new Conf<StoredSettings>({
     cwd: _dir,
     configName: 'settings',
     schema: {
       autoUpdateSkills: { type: 'boolean', default: false },
-      showOnboarding: { type: 'boolean', default: true }
+      showOnboarding: { type: 'boolean', default: true },
+      // Entries are checked one by one when read, so a bad entry does not
+      // make the whole settings file invalid.
+      agents: { type: 'array' }
     }
   })
   return _store
 }
 
+function withoutAgents(stored: StoredSettings): AppSettings {
+  const settings: Partial<StoredSettings> = { ...stored }
+  delete settings.agents
+  return settings as AppSettings
+}
+
 export function getAppSettings(): AppSettings {
-  return store().store
+  return withoutAgents(store().store)
+}
+
+// Conf's own path, without opening the store: opening reads the file, which
+// the agent's OS user on a managed machine is not allowed to do.
+export function appSettingsPath(): string {
+  return join(_dir, 'settings.json')
+}
+
+export function saveAcpAgentList(agents: unknown[]): void {
+  store().set('agents', agents)
 }
 
 // Merge a partial settings object over the stored one and return the result.
@@ -65,5 +89,5 @@ export function getAppSettings(): AppSettings {
 export function saveAppSettings(patch: AppSettingsPatch): AppSettings {
   const settings = store()
   if (Object.keys(patch).length > 0) settings.set(patch)
-  return settings.store
+  return withoutAgents(settings.store)
 }

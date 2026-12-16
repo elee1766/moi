@@ -81,6 +81,7 @@ state and navigation always use the visitor's machine.
 | Generated bundles and applet thumbnails                               | `.moi/.build/` and `.moi/.cache/`; re-creatable                                                                        |
 | Scratchpad document and image bytes                                   | `.moi/.scratchpad.json` and `.moi/.scratchpad/`; preserve both                                                         |
 | Installation-wide app settings, including `showOnboarding`            | `DATA_DIR/settings.json`, owned by `app-settings.ts`                                                                   |
+| ACP agent list and installed registry agents                          | `agents` in `DATA_DIR/settings.json` and `DATA_DIR/acp-agents/`, written by `moi agents` (`harness/acp/agents.ts`)     |
 | Onboarding discovery results and workspace creation operation records | `DATA_DIR/onboarding/`, owned by [onboarding/jobs.ts](onboarding/jobs.ts)                                              |
 | Registered workspaces                                                 | `DATA_DIR/workspaces.json`, owned by `workspaces/registry.ts`                                                          |
 | Personal tabs and chat state, including pending views                 | `DATA_DIR/workspaces/<workspace id>/state.json`, stored by `workspace-state/`; session metadata managed by `sessions/` |

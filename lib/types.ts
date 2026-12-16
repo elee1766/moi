@@ -473,8 +473,8 @@ export type WorkspaceOpenRequestMessage = {
 }
 
 export type BuiltinHarnessType = 'claude-code' | 'openclaw' | 'codex' | 'hermes'
-// An ACP agent from the user's agent list (`acp-agents.json` in the data dir)
-// or the public ACP registry, by its id. Driven by the generic ACP adapter.
+// An ACP agent from the user's agent list (`agents` in settings.json, edited
+// with `moi agents`), by its id. Driven by the generic ACP adapter.
 export type AcpHarnessType = `acp:${string}`
 export type HarnessType = BuiltinHarnessType | AcpHarnessType
 
