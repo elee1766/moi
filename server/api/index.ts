@@ -60,6 +60,7 @@ import {
 } from '../applets/thumbnails'
 import { getClientFrameLog, getWireLog } from '../harness/debug'
 import { loginShellPath } from '../harness/shell-path'
+import { isAcpHarness } from '@/lib/harness-types'
 import { allHarnesses, harnessFor, isHarnessType } from '../harness/registry'
 import {
   createWorkspaceDirectory,
@@ -1229,8 +1230,9 @@ workspaces.post('/trash/:id/restore', async c => {
   return c.json((await mergeWorkspaceList([result.entry]))[0])
 })
 
-// Backends the create dialog can provision from scratch. OpenClaw workspaces
-// belong to their agents and appear in workspace suggestions.
+// Backends the create dialog can provision from scratch, besides ACP agents
+// from the agent list. OpenClaw and Hermes workspaces belong to their agents
+// and appear in workspace suggestions.
 const CREATABLE_HARNESSES = new Set<HarnessType>(['claude-code', 'codex'])
 
 async function harnessTypeAvailability(harness: HarnessType): Promise<HarnessAvailability> {
@@ -1247,7 +1249,7 @@ workspaces.post('/create', async c => {
     return c.text('Unknown workspace type', 400)
   }
   const harness: HarnessType = requestedHarness
-  if (!CREATABLE_HARNESSES.has(harness)) {
+  if (!CREATABLE_HARNESSES.has(harness) && !isAcpHarness(harness)) {
     return c.text('Add this type of workspace from Suggestions', 400)
   }
   const availability = await harnessTypeAvailability(harness)

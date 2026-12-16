@@ -5,7 +5,9 @@ import type { HarnessType } from '@/lib/types'
 import { loginShellPath } from '../harness/shell-path'
 import { installHarness } from '../harness/install'
 import { harnessStore } from '../harness/auth'
-import { allHarnesses, harnessFor, isHarnessType } from '../harness/registry'
+import { isAcpHarness } from '@/lib/harness-types'
+
+import { acpAgentFor, allHarnesses, harnessFor, isHarnessType } from '../harness/registry'
 
 export const harnesses = new Hono<{ Variables: { harnessType: HarnessType } }>()
 
@@ -17,10 +19,23 @@ harnesses.get('/status', async c => {
   const checked = await Promise.all(ids.map(id => harnessStore.getAvailability(id, fresh)))
   // Read the answers together once every agent has one: a background re-check
   // may have replaced an answer while a slower agent was still being probed.
-  const statuses = ids.map((id, i) => [
-    id,
-    { availability: harnessStore.current(id) ?? checked[i], login: harnessStore.getLogin(id) }
-  ])
+  const statuses = ids.map((id, i) => {
+    const agent = isAcpHarness(id) ? acpAgentFor(id) : undefined
+    return [
+      id,
+      {
+        availability: harnessStore.current(id) ?? checked[i],
+        login: harnessStore.getLogin(id),
+        ...(agent && {
+          agent: {
+            name: agent.name,
+            ...(agent.description && { description: agent.description }),
+            ...(agent.icon && { icon: agent.icon })
+          }
+        })
+      }
+    ]
+  })
   return c.json(Object.fromEntries(statuses))
 })
 

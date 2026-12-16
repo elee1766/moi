@@ -28,8 +28,9 @@ let seq = 0
 // The agent script speaks the same wire dialect client.ts does: one JSON
 // object per line on stdio. Each test scripts it through env: MOCK_UPDATES is
 // the history replayed on `session/load`, MOCK_NEW_SESSIONS answers successive
-// `session/new` calls (the last entry repeats), and every request is appended
-// to MOCK_METHOD_LOG.
+// `session/new` calls (the last entry repeats), MOCK_HOLD_PROMPTS leaves every
+// `session/prompt` unanswered like a turn still running, and every request is
+// appended to MOCK_METHOD_LOG.
 const AGENT_SOURCE = `
 const { appendFileSync } = require('node:fs')
 const updates = JSON.parse(process.env.MOCK_UPDATES ?? '[]')
@@ -61,7 +62,9 @@ process.stdin.on('data', chunk => {
       }
       send({ jsonrpc: '2.0', id: msg.id, result: {} })
     } else if (msg.method === 'session/prompt') {
-      send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } })
+      if (!process.env.MOCK_HOLD_PROMPTS) {
+        send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } })
+      }
     } else if (msg.id !== undefined) {
       send({ jsonrpc: '2.0', id: msg.id, result: {} })
     }
@@ -74,6 +77,7 @@ type LoggedRpc = { method: string; params?: unknown }
 type MockAgentOptions = {
   updates?: unknown[]
   newSessions?: unknown[]
+  holdPrompts?: boolean
   modelStateFingerprint?: AcpProviderConfig['modelStateFingerprint']
 }
 
@@ -102,21 +106,32 @@ async function mockAgent(options: MockAgentOptions = {}) {
         MOCK_METHOD_LOG: methodLog,
         MOCK_SESSION_ID: sessionId,
         MOCK_UPDATES: JSON.stringify(options.updates ?? []),
-        MOCK_NEW_SESSIONS: JSON.stringify(options.newSessions ?? [])
+        MOCK_NEW_SESSIONS: JSON.stringify(options.newSessions ?? []),
+        ...(options.holdPrompts ? { MOCK_HOLD_PROMPTS: '1' } : {})
       }
     })
   }
+  // Every request the agent received, in order.
+  const calls = async (): Promise<LoggedRpc[]> =>
+    (await Bun.file(methodLog).text())
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line) as LoggedRpc)
   return {
     dir,
     config,
     sessionId,
     ctx: { workspaceId: `ws-test-${seq}`, workspacePath: dir },
-    // Every request the agent received, in order.
-    calls: async (): Promise<LoggedRpc[]> =>
-      (await Bun.file(methodLog).text())
-        .trim()
-        .split('\n')
-        .map(line => JSON.parse(line) as LoggedRpc)
+    // A send returns once the agent has the prompt, not when the turn ends, so
+    // wait for the agent to log as many requests as a test expects.
+    callsAfter: async (count: number): Promise<LoggedRpc[]> => {
+      for (let tries = 0; tries < 100; tries++) {
+        const logged = await calls()
+        if (logged.length >= count) return logged
+        await Bun.sleep(20)
+      }
+      return calls()
+    }
   }
 }
 
@@ -369,7 +384,7 @@ describe('ACP model state', () => {
     await send('first')
     await send('second', 'model-b')
 
-    const calls = await agent.calls()
+    const calls = await agent.callsAfter(5)
     expect(calls.map(c => c.method)).toEqual([
       'initialize',
       'session/new',
@@ -378,6 +393,54 @@ describe('ACP model state', () => {
       'session/prompt'
     ])
     expect(calls[3].params).toEqual({ sessionId: agent.sessionId, modelId: 'model-b' })
+  })
+
+  test('switches with session/set_config_option when models arrive as a config option', async () => {
+    const agent = await mockAgent({
+      newSessions: [
+        {
+          configOptions: [
+            {
+              id: 'model',
+              name: 'Model',
+              category: 'model',
+              type: 'select',
+              currentValue: 'model-a',
+              options: [
+                { value: 'model-a', name: 'Model A' },
+                { value: 'model-b', name: 'Model B' }
+              ]
+            }
+          ]
+        }
+      ]
+    })
+    const send = (content: string, model?: string) =>
+      sendAcpMessage(agent.config, {
+        ...agent.ctx,
+        sessionId: agent.sessionId,
+        isNew: content === 'first',
+        content,
+        ...(model ? { model } : {})
+      })
+
+    await send('first')
+    await send('second', 'model-b')
+
+    expect(await catalog(agent)).toEqual(['model-a', 'model-b'])
+    const calls = await agent.callsAfter(5)
+    expect(calls.map(c => c.method)).toEqual([
+      'initialize',
+      'session/new',
+      'session/prompt',
+      'session/set_config_option',
+      'session/prompt'
+    ])
+    expect(calls[3].params).toEqual({
+      sessionId: agent.sessionId,
+      configId: 'model',
+      value: 'model-b'
+    })
   })
 })
 
@@ -391,9 +454,26 @@ test('text-attachment-only sends reach the ACP prompt and retain display parts',
     content: '',
     attachments: textAttachments.map(a => ({ type: 'text' as const, ...a }))
   })
-  const prompt = (await agent.calls()).find(call => call.method === 'session/prompt')!
+  const prompt = (await agent.callsAfter(3)).find(call => call.method === 'session/prompt')!
   const params = prompt.params as { prompt: Array<{ type: string; text?: string }> }
   expect(splitAttachments(params.prompt.find(b => b.type === 'text')!.text!).attachments).toEqual(
     textAttachments.map(a => ({ type: 'text', ...a }))
   )
+})
+
+// A view build's HTTP request and the chat socket both wait on the send.
+test('a send returns while its turn is still running', async () => {
+  const agent = await mockAgent({ holdPrompts: true })
+  const sent = sendAcpMessage(agent.config, {
+    ...agent.ctx,
+    sessionId: agent.sessionId,
+    isNew: false,
+    content: 'build a view'
+  })
+  const outcome = await Promise.race([
+    sent.then(() => 'returned'),
+    Bun.sleep(2000).then(() => 'still waiting')
+  ])
+  expect(outcome).toBe('returned')
+  expect((await agent.callsAfter(3)).map(call => call.method)).toContain('session/prompt')
 })
