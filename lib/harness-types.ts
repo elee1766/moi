@@ -7,6 +7,14 @@ export const HARNESS_ORDER = [
   'hermes'
 ] as const satisfies readonly BuiltinHarnessType[]
 
+// Display names, shared by the app and the CLI.
+export const BUILTIN_HARNESS_LABEL: Record<BuiltinHarnessType, string> = {
+  'claude-code': 'Claude',
+  codex: 'ChatGPT',
+  openclaw: 'OpenClaw',
+  hermes: 'Hermes'
+}
+
 export function isAcpHarness(harness: string | null | undefined): harness is AcpHarnessType {
   return typeof harness === 'string' && harness.startsWith('acp:') && harness.length > 4
 }

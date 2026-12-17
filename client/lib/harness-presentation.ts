@@ -3,7 +3,7 @@ import claudeIcon from '@/client/assets/claude.svg'
 import hermesIcon from '@/client/assets/hermes.png'
 import openaiIcon from '@/client/assets/openai.svg'
 import openclawIcon from '@/client/assets/openclaw.svg'
-import { acpAgentId, isAcpHarness } from '@/lib/harness-types'
+import { BUILTIN_HARNESS_LABEL, acpAgentId, isAcpHarness } from '@/lib/harness-types'
 import type {
   AcpAgentInfo,
   AcpHarnessType,
@@ -11,13 +11,6 @@ import type {
   HarnessStatuses,
   HarnessType
 } from '@/lib/types'
-
-const builtinLabel: Record<BuiltinHarnessType, string> = {
-  'claude-code': 'Claude',
-  openclaw: 'OpenClaw',
-  codex: 'ChatGPT',
-  hermes: 'Hermes'
-}
 
 const builtinDescription: Record<BuiltinHarnessType, string> = {
   'claude-code': 'Anthropic',
@@ -46,7 +39,7 @@ export function rememberAcpAgents(statuses: HarnessStatuses): HarnessStatuses {
 
 export function harnessLabel(harness: HarnessType): string {
   if (isAcpHarness(harness)) return acpAgents.get(harness)?.name ?? acpAgentId(harness)
-  return builtinLabel[harness]
+  return BUILTIN_HARNESS_LABEL[harness]
 }
 
 export function harnessDescription(harness: HarnessType): string {

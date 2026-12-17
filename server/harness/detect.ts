@@ -11,7 +11,7 @@
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { acpAgentId, acpHarness, isAcpHarness } from '@/lib/harness-types'
+import { BUILTIN_HARNESS_LABEL, acpAgentId, acpHarness, isAcpHarness } from '@/lib/harness-types'
 import type { BuiltinHarnessType, HarnessType } from '@/lib/types'
 
 import { findAcpAgent, listAcpAgents } from './acp/agents'
@@ -33,16 +33,9 @@ export function harnessNames(): HarnessType[] {
   return [...BUILTIN_HARNESSES, ...listAcpAgents().map(agent => acpHarness(agent.id))]
 }
 
-const builtinLabel: Record<BuiltinHarnessType, string> = {
-  'claude-code': 'Claude Code',
-  codex: 'Codex',
-  hermes: 'Hermes',
-  openclaw: 'OpenClaw'
-}
-
 export function harnessLabel(harness: HarnessType): string {
   if (isAcpHarness(harness)) return findAcpAgent(acpAgentId(harness))?.name ?? acpAgentId(harness)
-  return builtinLabel[harness]
+  return BUILTIN_HARNESS_LABEL[harness]
 }
 
 export function isHarnessName(value: string): value is HarnessType {
