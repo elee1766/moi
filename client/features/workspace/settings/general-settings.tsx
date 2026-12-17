@@ -29,7 +29,9 @@ import {
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/client/components/ui/tooltip'
 import { useLive } from '@/client/features/chat/chat-store'
 
+import { useHarnessStatuses } from '@/client/features/harness/api'
 import { useChangeWorkspaceHarness } from '@/client/features/workspace/api'
+import { isAcpHarness, isSwitchableHarness, orderHarnesses } from '@/lib/harness-types'
 import { useSaveWorkspaceName } from './api'
 import { SettingsPage, SettingsRow, SettingsSection } from './settings-layout'
 import { WorkspaceIconPicker } from './workspace-icon-picker'
@@ -219,6 +221,15 @@ function WorkspaceHarnessSetting() {
   const { workspaceId, harness } = useWorkspaceLayoutCtx()
   const current = harness ?? 'claude-code'
   const change = useChangeWorkspaceHarness(workspaceId)
+  // Claude, ChatGPT and the user's ACP agents; the current one stays listed
+  // even after its agent is removed.
+  const statuses = useHarnessStatuses().data
+  const options = orderHarnesses([
+    'claude-code',
+    'codex',
+    ...Object.keys(statuses ?? {}).filter(isAcpHarness),
+    ...(isSwitchableHarness(current) ? [current] : [])
+  ])
   const active = useLive(state =>
     Object.entries(state.activity).some(
       ([key, activity]) => key.startsWith(`${workspaceId}:`) && activity !== 'idle'
@@ -254,7 +265,7 @@ function WorkspaceHarnessSetting() {
                     value={current}
                     onValueChange={value => change.mutate(value)}
                   >
-                    {(['claude-code', 'codex'] as const).map(option => (
+                    {options.map(option => (
                       <DropdownMenuRadioItem key={option} value={option}>
                         <img src={harnessIcon(option)} alt="" className="size-4 shrink-0" />
                         {harnessLabel(option)}

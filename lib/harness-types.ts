@@ -19,6 +19,12 @@ export function isAcpHarness(harness: string | null | undefined): harness is Acp
   return typeof harness === 'string' && harness.startsWith('acp:') && harness.length > 4
 }
 
+// Agents a workspace can switch between. Hermes and OpenClaw workspaces belong
+// to their agent, so they neither switch nor can be switched to.
+export function isSwitchableHarness(harness: string): harness is HarnessType {
+  return harness === 'claude-code' || harness === 'codex' || isAcpHarness(harness)
+}
+
 export function acpHarness(agentId: string): AcpHarnessType {
   return `acp:${agentId}`
 }

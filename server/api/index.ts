@@ -60,7 +60,7 @@ import {
 } from '../applets/thumbnails'
 import { getClientFrameLog, getWireLog } from '../harness/debug'
 import { loginShellPath } from '../harness/shell-path'
-import { isAcpHarness } from '@/lib/harness-types'
+import { isAcpHarness, isSwitchableHarness } from '@/lib/harness-types'
 import { allHarnesses, harnessFor, isHarnessType } from '../harness/registry'
 import {
   createWorkspaceDirectory,
@@ -211,7 +211,7 @@ const one = new Hono<ApiEnv>()
 one.patch('/harness', workspaceAccess('personal', { reserveOperation: false }), async c => {
   if (getAppConfig().demo) return c.text('Changing agents is unavailable in the demo', 403)
   const body = await c.req.json().catch(() => null)
-  if (!body || !['claude-code', 'codex'].includes(body.harness))
+  if (!body || typeof body.harness !== 'string' || !isSwitchableHarness(body.harness))
     return c.text('Invalid agent selection', 400)
   try {
     return c.json(await changeWorkspaceHarness(c.get('ws'), body.harness))
