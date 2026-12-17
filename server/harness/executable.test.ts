@@ -3,6 +3,8 @@ import { chmod, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 
+import { setAppSettingsDir } from '../app-settings'
+import { DATA_DIR } from '../data-dir'
 import {
   findHarnessExecutable,
   detectInstalledHarnesses,
@@ -16,9 +18,12 @@ let tempDir: string
 
 beforeEach(async () => {
   tempDir = await mkdtemp(join(tmpdir(), 'moi-harness-path-'))
+  // Keep the user's own ACP agent list out of the results.
+  setAppSettingsDir(tempDir)
 })
 
 afterEach(async () => {
+  setAppSettingsDir(DATA_DIR)
   await rm(tempDir, { recursive: true, force: true })
 })
 
