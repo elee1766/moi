@@ -7,8 +7,8 @@ import { syncAppletLogAfterBuild } from './log'
 import {
   buildApplets,
   getAppletPaths,
-  getAppletRevision,
   listBuilt,
+  listBuiltEntries,
   scanSources,
   serveApplet
 } from './'
@@ -110,26 +110,29 @@ function listBuiltViews(workspacePath: string): Promise<string[]> {
 
 // Built views in manifest order, with `title` resolved (falls back to the id).
 export async function listCompiledViews(workspacePath: string): Promise<CompiledView[]> {
+  const { buildDir } = getAppletPaths(workspacePath, 'view')
   const [built, manifest] = await Promise.all([
-    listBuiltViews(workspacePath),
+    listBuiltEntries(buildDir),
     readManifest(workspacePath)
   ])
-  const builtSet = new Set(built)
+  const builtById = new Map(built.map(entry => [entry.id, entry]))
   // Manifest order first (filtered to what's actually built), then any built
   // view missing from order (shouldn't happen, but never drop a real bundle).
   const ordered = [
-    ...manifest.order.filter(id => builtSet.has(id)),
-    ...built.filter(id => !manifest.order.includes(id))
+    ...manifest.order.flatMap(id => {
+      const entry = builtById.get(id)
+      return entry ? [entry] : []
+    }),
+    ...built.filter(({ id }) => !manifest.order.includes(id))
   ]
-  return ordered.map(id => {
+  return ordered.map(({ id, revision }) => {
     const raw = manifest.config[id] ?? {}
     const icon = typeof raw.icon === 'string' && raw.icon ? raw.icon : undefined
     const requiredEnv = Array.isArray(raw.requiredEnv) ? raw.requiredEnv : undefined
-    const revision = getAppletRevision(workspacePath, 'view', id)
     return {
       id,
       status: 'compiled',
-      ...(revision ? { revision } : {}),
+      revision,
       title: raw.title || id,
       ...(icon ? { icon } : {}),
       ...(requiredEnv ? { requiredEnv } : {})
@@ -198,16 +201,22 @@ export async function handleBundleViews(
     [...beforeBuilt].some(n => !afterBuilt.has(n)) ||
     [...afterBuilt].some(n => !beforeBuilt.has(n))
 
-  let views: CompiledView[] = []
-  if (results.some(r => r.status === 'built') || orderChanged || membershipChanged) {
-    views = await listCompiledViews(workspacePath)
-    publish({ type: 'views-list:changed', workspaceId, views })
+  const listChanged = results.some(r => r.status === 'built') || orderChanged || membershipChanged
+  const views = listChanged ? await listCompiledViews(workspacePath) : []
+
+  // Each build is announced before the list that names it. A browser reloads a
+  // view on its event and again when a list names a build it has not loaded, so
+  // the other order would reload an open view twice.
+  for (const r of results) {
+    if (r.status !== 'built') continue
+    const revision = views.find(view => view.id === r.name)?.revision
+    publish({ type: 'view:changed', workspaceId, name: r.name, ...(revision ? { revision } : {}) })
   }
+  if (listChanged) publish({ type: 'views-list:changed', workspaceId, views })
 
   const changedServerModules = new Set<string>()
   for (const r of results) {
     if (r.status === 'built') {
-      publish({ type: 'view:changed', workspaceId, name: r.name })
       await completeViewBuild(
         { id: workspaceId, path: workspacePath },
         r.name,
@@ -304,7 +313,8 @@ export function serveView(
   file: string,
   workspacePath: string,
   apiBase: string,
-  ifNoneMatch?: string | null
+  ifNoneMatch?: string,
+  revision?: string
 ): Promise<Response> {
-  return serveApplet('view', name, file, workspacePath, apiBase, ifNoneMatch)
+  return serveApplet('view', name, file, workspacePath, apiBase, ifNoneMatch, revision)
 }

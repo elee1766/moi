@@ -15,7 +15,7 @@ import { getAppConfig } from './app-config'
 import { harnessStore } from './harness/auth'
 import { PORT } from './constants'
 import { control } from './control'
-import { proxyUserState } from './collab/cloudflare-access'
+import { getCloudflareAccessIdentity } from './collab/cloudflare-access'
 import { collabManager } from './collab/manager'
 import { EVENTS_TOPIC, HARNESS_EVENTS_TOPIC, workspaceEventsTopic, setEventServer } from './events'
 import { killBuildWorkers } from './applets/build-worker'
@@ -186,8 +186,8 @@ export const app = Bun.serve<WsData>({
       if (!workspace) return new Response('Workspace not found', { status: 404 })
       if (workspace.remote) return new Response('Use the owner workspace address', { status: 404 })
       // Behind Cloudflare Access, presence is joined only as the verified viewer.
-      const { provider, profile } = await proxyUserState(req)
-      if (provider && !profile) {
+      const profile = await getCloudflareAccessIdentity(req)
+      if (profile === null) {
         return new Response('Sign in through Cloudflare Access to join', { status: 401 })
       }
       return upgrade(server, req, {
@@ -314,6 +314,10 @@ export const app = Bun.serve<WsData>({
 // that it exists. Kept in ./events so control.ts and ./api can publish without
 // importing web.ts (which binds ports on load).
 setEventServer(app)
+
+// Check every agent account now so the first page load finds an answer
+// ready, or joins a check already in flight.
+for (const harness of allHarnesses()) void harnessStore.getAvailability(harness.id)
 
 // The snapshot heartbeat: the client's reconcile fully replaces its activity
 // map from each snapshot, so any stale spinner clears within one interval.

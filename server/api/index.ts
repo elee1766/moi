@@ -26,6 +26,7 @@ import type {
   AppletThumbnailBatch,
   AppSettings,
   HarnessAvailability,
+  StartupResponse,
   UploadInfo,
   WorkspaceHarness,
   WorkspaceEntry,
@@ -33,7 +34,7 @@ import type {
 } from '@/lib/types'
 import { isWorkspaceTabId } from '@/lib/workspace-tabs'
 
-import { proxyUserState } from '../collab/cloudflare-access'
+import { getCloudflareAccessIdentity } from '../collab/cloudflare-access'
 import { harnessStore } from '../harness/auth'
 import { harnesses } from './harnesses'
 import { clientAppConfig, createdWorkspacesRoot, getAppConfig } from '../app-config'
@@ -59,6 +60,7 @@ import {
 } from '../applets/thumbnails'
 import { getClientFrameLog, getWireLog } from '../harness/debug'
 import { loginShellPath } from '../harness/shell-path'
+import { isAcpHarness, isSwitchableHarness } from '@/lib/harness-types'
 import { allHarnesses, harnessFor, isHarnessType } from '../harness/registry'
 import {
   createWorkspaceDirectory,
@@ -209,7 +211,7 @@ const one = new Hono<ApiEnv>()
 one.patch('/harness', workspaceAccess('personal', { reserveOperation: false }), async c => {
   if (getAppConfig().demo) return c.text('Changing agents is unavailable in the demo', 403)
   const body = await c.req.json().catch(() => null)
-  if (!body || !['claude-code', 'codex'].includes(body.harness))
+  if (!body || typeof body.harness !== 'string' || !isSwitchableHarness(body.harness))
     return c.text('Invalid agent selection', 400)
   try {
     return c.json(await changeWorkspaceHarness(c.get('ws'), body.harness))
@@ -239,7 +241,14 @@ one.get('/widgets/*', ownerWorkspace, c => {
   const ws = c.get('ws')
   const { name, file } = parseAppletTail(c.req.url, ws.id, 'widgets')
   if (!name) return c.text('Not found', 404)
-  return serveWidget(name, file, ws.path, workspaceApiBase(ws.id), c.req.header('if-none-match'))
+  return serveWidget(
+    name,
+    file,
+    ws.path,
+    workspaceApiBase(ws.id),
+    c.req.header('if-none-match'),
+    c.req.query('r')
+  )
 })
 
 // Views — full-screen agent apps. Mirrors the widget pair above: the exact path
@@ -315,7 +324,14 @@ one.get('/views/*', ownerWorkspace, c => {
   const ws = c.get('ws')
   const { name, file } = parseAppletTail(c.req.url, ws.id, 'views')
   if (!name) return c.text('Not found', 404)
-  return serveView(name, file, ws.path, workspaceApiBase(ws.id), c.req.header('if-none-match'))
+  return serveView(
+    name,
+    file,
+    ws.path,
+    workspaceApiBase(ws.id),
+    c.req.header('if-none-match'),
+    c.req.query('r')
+  )
 })
 
 one.post('/views', personalWorkspace, async c => {
@@ -790,7 +806,8 @@ one.get('/harness', personalWorkspace, async c => {
   ])
   return c.json({
     ...capabilities,
-    availability,
+    // A background re-check may have finished while the models were loading.
+    availability: harnessStore.current(ws) ?? availability,
     hasAuthOverrides: Boolean(hasAuthOverrides),
     models
   } satisfies WorkspaceHarness)
@@ -891,14 +908,16 @@ one.post('/scratchpad/assets', ownerWorkspace, async c => {
 })
 
 // The file name is content-addressed (sha256 of the bytes), so a hit is
-// immutable — let the browser cache it indefinitely.
+// immutable — let the browser cache it indefinitely. `private`: this is what
+// the user put on their canvas, and the url ends in a file extension, which is
+// all a CDN in front of moi needs to keep a `public` copy of its own.
 one.get('/scratchpad/assets/:file', ownerWorkspace, async c => {
   const resolved = scratchpadAssetFile(c.get('ws').path, c.req.param('file'))
   if (!resolved || !(await resolved.file.exists())) return c.text('Not found', 404)
   return new Response(resolved.file, {
     headers: {
       'Content-Type': resolved.mimeType,
-      'Cache-Control': 'public, max-age=31536000, immutable',
+      'Cache-Control': 'private, max-age=31536000, immutable',
       // Assets are only ever consumed via <img>/<video>/fetch (which all ignore
       // this), so force a download on direct navigation and block MIME sniffing:
       // a pasted/uploaded SVG must not execute as script in the app origin.
@@ -978,13 +997,7 @@ one.get('/applet-thumbnails/:kind/:name', ownerWorkspace, c => {
   // `<id>` or `<id>:<version>`. Applet ids never contain `:`, and the version
   // lives in the path rather than a query string so every CDN keys on it.
   const [id, version] = c.req.param('name').split(':')
-  return serveAppletThumbnail(
-    c.get('ws').path,
-    kind,
-    id!,
-    c.req.header('if-none-match'),
-    version !== undefined
-  )
+  return serveAppletThumbnail(c.get('ws').path, kind, id!, c.req.header('if-none-match'), version)
 })
 
 // Settled widget and view visits share one batch endpoint and storage path.
@@ -1217,8 +1230,9 @@ workspaces.post('/trash/:id/restore', async c => {
   return c.json((await mergeWorkspaceList([result.entry]))[0])
 })
 
-// Backends the create dialog can provision from scratch. OpenClaw workspaces
-// belong to their agents and appear in workspace suggestions.
+// Backends the create dialog can provision from scratch, besides ACP agents
+// from the agent list. OpenClaw and Hermes workspaces belong to their agents
+// and appear in workspace suggestions.
 const CREATABLE_HARNESSES = new Set<HarnessType>(['claude-code', 'codex'])
 
 async function harnessTypeAvailability(harness: HarnessType): Promise<HarnessAvailability> {
@@ -1235,7 +1249,7 @@ workspaces.post('/create', async c => {
     return c.text('Unknown workspace type', 400)
   }
   const harness: HarnessType = requestedHarness
-  if (!CREATABLE_HARNESSES.has(harness)) {
+  if (!CREATABLE_HARNESSES.has(harness) && !isAcpHarness(harness)) {
     return c.text('Add this type of workspace from Suggestions', 400)
   }
   const availability = await harnessTypeAvailability(harness)
@@ -1272,15 +1286,13 @@ api.route('/api/workspaces', workspaces)
 api.route('/api/harnesses', harnesses)
 api.route('/api/onboarding', onboarding)
 
-// Startup config (config.json in the data dir + MOI_* env), client-safe
-// subset. Immutable for the process lifetime — clients cache it forever.
-api.get('/api/config', c => c.json(clientAppConfig()))
-
-// The viewer's profile as verified by a configured proxy (Cloudflare Access).
-// It differs per request, so neither browsers nor Cloudflare's edge may cache it.
-api.get('/api/proxy-user', async c => {
+// The deployment config is fixed per process. Access identity varies by request.
+api.get('/api/startup', async c => {
   c.header('Cache-Control', 'private, no-store')
-  return c.json(await proxyUserState(c.req.raw))
+  return c.json({
+    config: clientAppConfig(),
+    cloudflareAccessIdentity: await getCloudflareAccessIdentity(c.req.raw)
+  } satisfies StartupResponse)
 })
 
 // Served from a lazily-refreshed cache: this handler is a memory read, and the

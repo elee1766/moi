@@ -1,6 +1,7 @@
 import type { RemoteWorkspaceTarget } from './workspace-config'
 import type { PreviewBlock, StreamEvent } from './format'
 import type { IdentityIconId } from './identity-icons'
+import type { Profile } from './collab/types'
 import type { MoiContext } from './moi-context'
 import type { WorkspaceTheme } from './themes'
 import type { AttachmentInput, WidgetConfig } from 'moi'
@@ -21,7 +22,8 @@ export type AppletBridge = {
 
 export type AppletInfo = {
   id: string
-  // Content revision of the built bundle (`<size>-<mtime>` of index.js).
+  // Revision of the built bundle as served: opaque, and new on every rebuild.
+  // Sent back on the entry url (`?r=`) so the server can serve it immutable.
   // Absent when the build output cannot be statted.
   revision?: string
 }
@@ -349,7 +351,7 @@ export type AppSettings = {
   autoUpdateSkills: boolean
 }
 
-// Client-safe startup config, served by GET /api/config. Deployment settings
+// Client-safe config from GET /api/startup. Deployment settings
 // come from config.json and MOI_* env overrides. See server/app-config.ts.
 export type AppEnvironment = 'local' | 'cloud'
 
@@ -360,6 +362,12 @@ export type ClientAppConfig = {
   demo: boolean
   // Link target for the cloud-demo promo dialog.
   demoInstallUrl: string
+}
+
+export type StartupResponse = {
+  config: ClientAppConfig
+  // Omitted when Access is unconfigured. Null when Access cannot verify a user.
+  cloudflareAccessIdentity?: Profile | null
 }
 
 export type UpdateStatus = {
@@ -464,7 +472,20 @@ export type WorkspaceOpenRequestMessage = {
   workspaceId: string
 }
 
-export type HarnessType = 'claude-code' | 'openclaw' | 'codex' | 'hermes'
+export type BuiltinHarnessType = 'claude-code' | 'openclaw' | 'codex' | 'hermes'
+// An ACP agent from the user's agent list (`agents` in settings.json, edited
+// with `moi agents`), by its id. Driven by the generic ACP adapter.
+export type AcpHarnessType = `acp:${string}`
+export type HarnessType = BuiltinHarnessType | AcpHarnessType
+
+// What the UI shows for an ACP agent. Built-in harnesses keep their labels in
+// the client.
+export type AcpAgentInfo = {
+  name: string
+  description?: string
+  // Image URL. Unset falls back to the generic ACP icon.
+  icon?: string
+}
 
 export type WorkspaceSkillStatus = {
   name: string
@@ -482,11 +503,17 @@ export type WorkspaceSkillsUpdateFailure = WorkspaceSkillsStatus & {
   error: string
 }
 
-export type HarnessInstallations = Record<HarnessType, boolean>
+export type HarnessInstallations = Record<BuiltinHarnessType, boolean> &
+  Partial<Record<AcpHarnessType, boolean>>
 
 // Shared runtime/account readiness and the current sign-in attempt.
-export type HarnessStatus = { availability: HarnessAvailability; login?: HarnessLoginState }
-export type HarnessStatuses = Record<HarnessType, HarnessStatus>
+export type HarnessStatus = {
+  availability: HarnessAvailability
+  login?: HarnessLoginState
+  agent?: AcpAgentInfo
+}
+export type HarnessStatuses = Record<BuiltinHarnessType, HarnessStatus> &
+  Partial<Record<AcpHarnessType, HarnessStatus>>
 
 export type HarnessAvailability =
   | { status: 'available' }

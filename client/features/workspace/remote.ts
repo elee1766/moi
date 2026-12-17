@@ -13,8 +13,12 @@ export function isRemoteWorkspace(localId: string, client: QueryClient = appQuer
   return workspaceInfo(localId, client)?.isRemote ?? false
 }
 
+export function getCachedWorkspaceApiBase(localId: string, client: QueryClient) {
+  return workspaceInfo(localId, client)?.apiBase
+}
+
 export function getWorkspaceApiBase(localId: string, client: QueryClient = appQueryClient): string {
-  const apiBase = workspaceInfo(localId, client)?.apiBase
+  const apiBase = getCachedWorkspaceApiBase(localId, client)
   if (!apiBase) throw new Error('Workspace identity is not loaded')
   return apiBase
 }
@@ -29,6 +33,7 @@ export function getWorkspaceAddress(localId: string, client: QueryClient = appQu
 // The address is read on every connect: a remote workspace resolves to its owner.
 export function createWorkspaceSocket(workspaceId: string): ReconnectingSocket {
   return new ReconnectingSocket(() => wsUrl(`${getWorkspaceApiBase(workspaceId)}/events`), {
-    ping: true
+    ping: true,
+    isRemote: () => isRemoteWorkspace(workspaceId)
   })
 }

@@ -103,12 +103,26 @@ Current harnesses:
 | OpenClaw (gateway)      | `openclaw/session.ts`    | `openclaw/adapter.ts`    | shipped, experimental |
 | Codex (app-server)      | `codex/session.ts`       | `codex/adapter.ts`       | shipped, experimental |
 | Hermes (ACP)            | `acp/session.ts`         | `acp/adapter.ts`         | shipped, experimental |
+| ACP agents (`acp:<id>`) | `acp/session.ts`         | `acp/adapter.ts`         | experimental          |
 
 `acp/` is the odd one out: it is **not** a harness, it is the shared
-implementation of the Agent Client Protocol (stdio JSON-RPC), and `hermes/`
-is the first provider built on it. Any other ACP-speaking agent (Gemini CLI,
-opencode, Zed's agents) should become another thin folder next to `hermes/`
-rather than a copy of the protocol. The split is:
+implementation of the Agent Client Protocol (stdio JSON-RPC). Two kinds of
+harness are built on it:
+
+- **ACP agents** that follow the spec need no code. Each entry in the
+  `agents` list of `settings.json` in the data dir becomes the harness
+  `acp:<id>`, built by `acpAgentHarness`. `moi agents` adds and removes
+  entries. Adding an agent from the
+  [ACP registry](https://agentclientprotocol.com/registry) installs its pinned
+  version into `acp-agents/<id>/<version>/` in the data dir; the server never
+  fetches the registry or downloads an agent. An entry can set `"auth"` to an
+  ACP auth method id, sent with `authenticate` after `initialize`.
+
+- **Agents with protocol quirks** get a provider folder that builds a harness
+  with `createAcpHarness` and overrides only what differs. `hermes/` is one: it
+  implements a pre-1.0 revision (`session/set_model` and the `models` field,
+  which the session layer falls back to), has no `session/delete`, and binds
+  workspaces to profiles.
 
 ```
 acp/                  provider-agnostic protocol
@@ -117,14 +131,14 @@ acp/                  provider-agnostic protocol
   adapter.ts          session/update → Turn/ToolCall (+ chunk accumulation)
   session.ts          per-session state machine, driven by AcpProviderConfig
   discovery.ts        session/list, model catalog, home-card preview
+  agents.ts           the user's agent list (settings.json `agents`)
+  registry-agents.ts  ACP registry install, used by `moi agents add`
+  harness.ts          createAcpHarness, acpAgentHarness
 hermes/               provider specifics only
   discovery.ts        profile discovery (the importable "agents")
-  index.ts            the Harness object + AcpProviderConfig
+  index.ts            AcpProviderConfig + Harness overrides
   NOTES.md            protocol research + backend quirks
 ```
-
-A new ACP provider supplies an `AcpProviderConfig`: an id, the spawn spec
-(binary + args), the no-prompt mode id, and whether images ride inline.
 
 `wire.ts` re-exports the schema-generated types from
 `@agentclientprotocol/sdk` — a **types-only, dev-only** dependency, since
@@ -226,7 +240,10 @@ workspace's environment. Login credentials remain owned by the provider CLI.
 
 `GET /api/harnesses/status` returns one status map for all harnesses, including
 installation availability and login state. Checks run concurrently.
-Normal reads reuse the server’s 30-second availability cache. Explicit retries use
+Normal reads answer from the server’s availability cache. A working agent is
+served from memory and re-checked in the background once the snapshot is over
+60 seconds old; clients get `harness:changed` only if the answer changed. Any
+other status is cached for 5 seconds, then re-checked before answering. Explicit retries use
 `?refresh=true` to recheck external sign-in/sign-out and installation changes.
 `POST /api/harnesses/:type/auth/login` starts or reuses an attempt;
 `POST /api/harnesses/:type/auth/login/:id/code` submits a manual authorization

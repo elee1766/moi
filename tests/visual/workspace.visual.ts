@@ -4,7 +4,7 @@ import type { IdentityHostApi } from '@/client/features/identity/host-api'
 import type { Identity } from '@/client/features/identity/types'
 import type { WorkspaceMembersSnapshot } from '@/client/features/collab/members/types'
 import type {
-  ClientAppConfig,
+  StartupResponse,
   WorkspaceEntry,
   WorkspaceLayoutResponse,
   WorkspaceState
@@ -17,7 +17,7 @@ const WORKSPACE_PAGE = `/#/workspace/${WORKSPACE}`
 
 const cloudMachineFixture = {
   api: {
-    '/api/config': { environment: 'cloud', demo: false },
+    '/api/startup': { config: { environment: 'cloud', demo: false } },
     '/cloud/api/me': {
       id: 'owner',
       type: 'user',
@@ -27,6 +27,112 @@ const cloudMachineFixture = {
     }
   }
 }
+
+test(
+  'workspace requests overlap before the active view loads',
+  async page => {
+    const releaseStartup = Promise.withResolvers<void>()
+    const releaseModule = Promise.withResolvers<void>()
+    const releaseWidgets = Promise.withResolvers<void>()
+    const requests = new Set<string>()
+    const startupResources = ['', '/state', '/harness', '/views']
+    for (const resource of [...startupResources, '/widgets']) {
+      await page.route(`**/api/workspaces/${WORKSPACE}${resource}`, async route => {
+        requests.add(resource)
+        if (resource === '' || resource === '/state') await releaseStartup.promise
+        if (resource === '/widgets') await releaseWidgets.promise
+        return route.fallback()
+      })
+    }
+    await page.route('**/views/counter/module*', async route => {
+      await releaseModule.promise
+      return route.fulfill({
+        contentType: 'text/javascript',
+        body: 'export default () => "Counter view"'
+      })
+    })
+    await page.addInitScript(() => {
+      sessionStorage.setItem(
+        'moi:workspace-session',
+        JSON.stringify({
+          state: { workspaces: { northwind: { activeTab: 'views/counter', chatOpen: false } } },
+          version: 0
+        })
+      )
+    })
+
+    const main = page.getByRole('main')
+    const loading = main.getByRole('status', { name: 'Loading', exact: true })
+    const tab = main.getByRole('button', { name: 'Counter', exact: true })
+    const sidebar = page.getByRole('button', { name: 'acme-store', exact: true })
+    try {
+      await page.goto('/#/')
+      await page.getByRole('link', { name: `Open ${WORKSPACE}`, exact: true }).click()
+
+      await expect(loading).toBeVisible()
+      await expect(tab).toHaveCount(0)
+      await expect(sidebar).toBeVisible()
+      await page.waitUntil('views and harness to start while layout and state are pending', () =>
+        startupResources.every(resource => requests.has(resource))
+      )
+      await expect(loading).toHaveCount(1)
+      await takeSnapshot('workspace data loading')
+
+      releaseStartup.resolve()
+      await expect(tab).toBeVisible()
+      await expect(
+        main
+          .locator('[data-slot="workspace-pane"]')
+          .getByRole('status', { name: 'Loading', exact: true })
+      ).toBeVisible()
+      await expect(loading).toHaveCount(1)
+      await takeSnapshot('view module loading')
+
+      releaseModule.resolve()
+      await expect(page.getByText('Counter view', { exact: true })).toBeVisible()
+      await expect(loading).toHaveCount(0)
+      await page.waitUntil('widgets to start in the background', () => requests.has('/widgets'))
+    } finally {
+      releaseStartup.resolve()
+      releaseModule.resolve()
+      releaseWidgets.resolve()
+    }
+  },
+  {
+    api: {
+      [`/api/workspaces/${WORKSPACE}/state`]: {
+        ...(API[`/api/workspaces/${WORKSPACE}/state`] as WorkspaceState),
+        openTabs: ['views/counter']
+      },
+      [`/api/workspaces/${WORKSPACE}/views`]: {
+        views: [{ id: 'counter', status: 'compiled', title: 'Counter' }]
+      }
+    }
+  }
+)
+
+test('Overview shows widget loading and offers a retry', async page => {
+  const release = Promise.withResolvers<void>()
+  let available = false
+  await page.route(`**/api/workspaces/${WORKSPACE}/widgets`, async route => {
+    await release.promise
+    return route.fulfill(available ? { json: { widgets: [] } } : { status: 503 })
+  })
+  await page.goto(WORKSPACE_PAGE)
+  try {
+    await expect(page.getByRole('status', { name: 'Loading widgets' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'New widget', exact: true })).toHaveCount(0)
+    await takeSnapshot('loading widgets')
+  } finally {
+    release.resolve()
+  }
+
+  await expect(page.getByText('Couldn’t load widgets', { exact: true })).toBeVisible()
+  await takeSnapshot('widgets unavailable')
+  available = true
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'New widget', exact: true })).toBeVisible()
+})
 
 test('floating chat keeps its open and closed state after reload', async page => {
   await page.addInitScript(() => {
@@ -262,7 +368,7 @@ describe('Workspace', () => {
       await expect(page.getByRole('heading', { name: 'Invitations' })).toHaveCount(0)
       await expect(page.getByRole('button', { name: 'Suggestions' })).toHaveCount(0)
     },
-    { api: { '/api/config': { environment: 'cloud', demo: false } } }
+    { api: { '/api/startup': { config: { environment: 'cloud', demo: false } } } }
   )
 
   test(
@@ -558,7 +664,7 @@ describe('Workspace', () => {
         await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0)
       }
     },
-    { api: { '/api/config': { environment: 'cloud', demo: false } } }
+    { api: { '/api/startup': { config: { environment: 'cloud', demo: false } } } }
   )
 
   test('home opens when onboarding settings are unavailable', async page => {
@@ -643,7 +749,7 @@ describe('Workspace', () => {
     },
     {
       viewports: { wide: { width: 1440, height: 900 } },
-      api: { '/api/config': { environment: 'cloud', demo: true } }
+      api: { '/api/startup': { config: { environment: 'cloud', demo: true } } }
     }
   )
 
@@ -673,7 +779,7 @@ describe('Workspace', () => {
     },
     {
       api: {
-        '/api/config': { environment: 'cloud', demo: true },
+        '/api/startup': { config: { environment: 'cloud', demo: true } },
         [`/api/workspaces/${WORKSPACE}`]: {
           ...(API[`/api/workspaces/${WORKSPACE}`] as WorkspaceLayoutResponse),
           theme: { font: 'sans', radius: 'soft', agent: 'blob', color: 'rose' }
@@ -703,11 +809,13 @@ describe('Workspace', () => {
     },
     {
       api: {
-        '/api/config': {
-          environment: 'cloud',
-          demo: true,
-          demoInstallUrl: 'https://moi.computer'
-        } satisfies ClientAppConfig,
+        '/api/startup': {
+          config: {
+            environment: 'cloud',
+            demo: true,
+            demoInstallUrl: 'https://moi.computer'
+          }
+        } satisfies StartupResponse,
         '/api/workspaces/suggestions': [{ path: '/projects/notes', harnesses: ['codex'] }]
       }
     }
@@ -767,11 +875,13 @@ test(
   },
   {
     api: {
-      '/api/config': {
-        environment: 'cloud',
-        demo: false,
-        demoInstallUrl: '/'
-      } satisfies ClientAppConfig,
+      '/api/startup': {
+        config: {
+          environment: 'cloud',
+          demo: false,
+          demoInstallUrl: '/'
+        }
+      } satisfies StartupResponse,
       '/cloud/api/me': sharingUser
     },
     members: [
@@ -943,11 +1053,13 @@ test(
   },
   {
     api: {
-      '/api/config': {
-        environment: 'cloud',
-        demo: false,
-        demoInstallUrl: '/'
-      } satisfies ClientAppConfig,
+      '/api/startup': {
+        config: {
+          environment: 'cloud',
+          demo: false,
+          demoInstallUrl: '/'
+        }
+      } satisfies StartupResponse,
       '/cloud/api/me': sharingUser
     },
     members: [
@@ -981,7 +1093,7 @@ const referenceBase = `/api/workspaces/${REFERENCE_ID}`
 const ownerBase = '/api/workspaces/alice:owner-board'
 const remotePage = `/#/workspace/${REFERENCE_ID}`
 const remoteAnswers = {
-  '/api/config': { environment: 'cloud', demo: false },
+  '/api/startup': { config: { environment: 'cloud', demo: false } },
   '/cloud/api/me': sharingUser,
   '/api/workspaces': [
     {
@@ -1213,7 +1325,7 @@ test(
   },
   {
     api: {
-      '/api/config': { environment: 'cloud', demo: false },
+      '/api/startup': { config: { environment: 'cloud', demo: false } },
       '/api/workspaces/trash': [
         {
           id: 'old-store',
@@ -1574,7 +1686,7 @@ test(
   },
   {
     api: {
-      '/api/config': { environment: 'cloud', demo: false },
+      '/api/startup': { config: { environment: 'cloud', demo: false } },
       '/cloud/api/workspaces/invitations': {
         invitations: [{ id: 'invite', workspaceName: 'Team notes', inviter: { name: 'Alice' } }]
       }

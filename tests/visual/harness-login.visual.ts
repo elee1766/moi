@@ -1,5 +1,5 @@
 import { expect } from '@uiverify/bun'
-import type { ClientAppConfig, HarnessStatuses } from '@/lib/types'
+import type { StartupResponse, HarnessStatuses } from '@/lib/types'
 import type { Identity } from '@/client/features/identity/types'
 import { suite } from './fixtures'
 
@@ -17,8 +17,9 @@ for (const type of ['claude-code', 'codex'] as const) {
         await expect(page.getByRole('button', { name: 'Continue' })).toBeDisabled()
       } else {
         await expect(page.getByRole('button', { name: 'Copy code' })).toBeVisible()
+        await expect(page.getByRole('link', { name: 'Open ChatGPT' })).toBeVisible()
       }
-      await expect(page.getByRole('listitem')).toHaveCount(type === 'claude-code' ? 2 : 3)
+      await expect(page.getByRole('listitem')).toHaveCount(2)
     },
     {
       viewports: { desktop: { width: 1280, height: 800 }, mobile: { width: 390, height: 844 } },
@@ -30,11 +31,13 @@ for (const type of ['claude-code', 'codex'] as const) {
           email: 'alex@example.com',
           isAnonymous: false
         } satisfies Identity,
-        '/api/config': {
-          environment: 'cloud',
-          demo: false,
-          demoInstallUrl: ''
-        } satisfies ClientAppConfig,
+        '/api/startup': {
+          config: {
+            environment: 'cloud',
+            demo: false,
+            demoInstallUrl: ''
+          }
+        } satisfies StartupResponse,
         '/api/settings': { showOnboarding: true, autoUpdateSkills: false },
         '/api/harnesses/status': {
           openclaw: { availability: { status: 'unavailable', reason: 'Not installed' } },

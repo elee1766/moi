@@ -8,6 +8,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { setAppSettingsDir } from '../app-settings'
+import { DATA_DIR } from '../data-dir'
 import { harnessStore } from '../harness/auth'
 import { codexHarness } from '../harness/codex'
 import {
@@ -34,6 +36,8 @@ beforeEach(async () => {
   })
   dir = await mkdtemp(join(tmpdir(), 'moi-harness-auth-'))
   setRegistryPath(join(dir, 'registry.json'))
+  // Keep the user's own ACP agent list out of the status response.
+  setAppSettingsDir(dir)
   harnessStore.invalidate('codex')
   codexHarness.authStatus = async () => ({ status: 'login-required', reason: 'Signed out' })
   codexHarness.availability = async ws =>
@@ -54,6 +58,7 @@ afterEach(async () => {
   workspaceId = undefined
   Object.assign(codexHarness, original)
   setRegistryPath(DEFAULT_REGISTRY_PATH)
+  setAppSettingsDir(DATA_DIR)
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -82,6 +87,23 @@ test('checks and starts default authentication without creating a workspace', as
     url: 'https://example.com/login'
   })
   expect(await listWorkspaces()).toEqual([])
+})
+
+test('a re-check that lands while another agent is probed is in the response', async () => {
+  await api.request('/api/harnesses/status')
+  claudeAuth.mockResolvedValue({ status: 'login-required', reason: 'Signed out' })
+  codexHarness.authStatus = async () => {
+    await Bun.sleep(50)
+    return { status: 'login-required', reason: 'Signed out' }
+  }
+  const later = Date.now() + 61_000
+  const clock = spyOn(Date, 'now').mockImplementation(() => later)
+  try {
+    const status = await api.request('/api/harnesses/status')
+    expect((await status.json())['claude-code'].availability.status).toBe('login-required')
+  } finally {
+    clock.mockRestore()
+  }
 })
 
 test('global authentication leaves workspace readiness independent', async () => {

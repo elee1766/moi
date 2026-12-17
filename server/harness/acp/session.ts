@@ -43,6 +43,7 @@ import {
   type AcpModelState,
   type AcpNewSessionResult,
   type AcpPromptBlock,
+  acpModelState,
   type ContentChunk,
   type PromptResponse,
   type SessionUpdate,
@@ -68,7 +69,8 @@ export type AcpProviderConfig = {
   // Session mode that disables approval prompts, matching moi's
   // bypass-permissions trust model. Applied to every new and resumed session.
   noPromptModeId?: string
-  // Does the backend send images as base64 content blocks?
+  // Does the backend take images as base64 content blocks? Unset reads the
+  // agent's `promptCapabilities.image` from initialize.
   supportsImages?: boolean
   // How the backend's model state becomes picker rows. ACP says nothing about
   // how `name`/`description` are formatted, so a backend that packs extra
@@ -120,6 +122,9 @@ type SessionRecord = {
   // no-op there.
   toolCallSeq: Map<string, number>
   model?: string
+  // Config option id for model switches (`session/set_config_option`). Unset
+  // falls back to the pre-1.0 `session/set_model`.
+  modelConfigId?: string
   queue: QueuedSend[]
   unsubscribe?: () => void
 }
@@ -376,6 +381,7 @@ function createRecord(input: {
   client: AcpClient
   config: AcpProviderConfig
   model?: string
+  modelConfigId?: string
 }): SessionRecord {
   const rec: SessionRecord = {
     workspaceId: input.workspaceId,
@@ -392,6 +398,7 @@ function createRecord(input: {
     openToolCalls: new Set(),
     toolCallSeq: new Map(),
     model: input.model,
+    modelConfigId: input.modelConfigId,
     queue: []
   }
   rec.unsubscribe = input.client.onNotification((method, params) =>
@@ -426,11 +433,17 @@ async function resumeSession(
   // so flag the record as replaying to suppress previews and title events.
   rec.replaying = true
   try {
-    await client.rpc('session/load', {
+    const loaded = await client.rpc<AcpNewSessionResult | null>('session/load', {
       sessionId: input.sessionId,
       cwd: input.workspacePath,
       mcpServers: []
     })
+    const state = acpModelState(loaded)
+    if (state?.configId) rec.modelConfigId = state.configId
+    if (state?.currentModelId) {
+      rec.model = state.currentModelId
+      rec.acc.setModel(state.currentModelId)
+    }
   } catch (err) {
     // The record is already registered, and a live record makes every later
     // send skip `session/load` and prompt a session this process never
@@ -497,8 +510,11 @@ function buildPrompt(message: PreparedAttachmentMessage): AcpPromptBlock[] {
   return blocks
 }
 
-// Run one prompt to completion, then drain anything queued behind it.
-async function runPrompt(
+// Start one prompt and resolve once the agent has the request. The prompt
+// promise is the whole turn, so callers (the chat socket, a view build's HTTP
+// request) must not wait on it; the turn finishes in the background, which
+// also drains anything queued behind it.
+async function startPrompt(
   config: AcpProviderConfig,
   rec: SessionRecord,
   blocks: AcpPromptBlock[]
@@ -508,6 +524,7 @@ async function runPrompt(
   // duration — recorded (settled or errored) for replay, which has no
   // timestamps of its own (see ./run-durations.ts).
   const startedAt = Date.now()
+  let turn: Promise<PromptResponse>
   try {
     const client = await getAcpClient(
       await config.spawn({
@@ -516,36 +533,54 @@ async function runPrompt(
         agentId: rec.agentId
       })
     )
-    const res = await client.rpc<PromptResponse>('session/prompt', {
+    turn = client.rpc<PromptResponse>('session/prompt', {
       sessionId: rec.sessionId,
       prompt: blocks
     })
-    closeOpenToolCalls(rec)
-    flushAssistant(rec, {
-      ...(res.stopReason ? { stopReason: res.stopReason } : {}),
-      ...(acpUsageToTurnMeta(res.usage) ? { usage: acpUsageToTurnMeta(res.usage) } : {})
-    })
-    if (res.stopReason === 'cancelled') {
-      broadcast(rec.workspaceId, { kind: 'stopped', sessionId: rec.sessionId })
-    }
-    debug(
-      `${config.id} turn done ws=${rec.workspaceId} session=${rec.sessionId} stop=${res.stopReason}`
-    )
   } catch (err) {
-    closeOpenToolCalls(rec)
-    flushAssistant(rec)
-    broadcast(rec.workspaceId, {
-      kind: 'error',
-      sessionId: rec.sessionId,
-      content: err instanceof Error ? err.message : 'send failed'
-    })
-    refreshAvailability(rec, config.id)
+    endPrompt(config, rec, startedAt, { err })
     throw err
+  }
+  void turn.then(
+    res => endPrompt(config, rec, startedAt, { res }),
+    err => endPrompt(config, rec, startedAt, { err })
+  )
+}
+
+function endPrompt(
+  config: AcpProviderConfig,
+  rec: SessionRecord,
+  startedAt: number,
+  outcome: { res: PromptResponse } | { err: unknown }
+): void {
+  try {
+    closeOpenToolCalls(rec)
+    if ('res' in outcome) {
+      const { res } = outcome
+      flushAssistant(rec, {
+        ...(res.stopReason ? { stopReason: res.stopReason } : {}),
+        ...(acpUsageToTurnMeta(res.usage) ? { usage: acpUsageToTurnMeta(res.usage) } : {})
+      })
+      if (res.stopReason === 'cancelled') {
+        broadcast(rec.workspaceId, { kind: 'stopped', sessionId: rec.sessionId })
+      }
+      debug(
+        `${config.id} turn done ws=${rec.workspaceId} session=${rec.sessionId} stop=${res.stopReason}`
+      )
+    } else {
+      flushAssistant(rec)
+      broadcast(rec.workspaceId, {
+        kind: 'error',
+        sessionId: rec.sessionId,
+        content: outcome.err instanceof Error ? outcome.err.message : 'send failed'
+      })
+      refreshAvailability(rec, config.id)
+    }
   } finally {
     void appendRunDuration(rec.workspacePath, rec.sessionId, Date.now() - startedAt)
     const next = rec.queue.shift()
     if (next) {
-      void runPrompt(config, rec, next.blocks).catch(() => {})
+      void startPrompt(config, rec, next.blocks).catch(() => {})
     } else {
       setProcessing(rec, false)
     }
@@ -568,14 +603,15 @@ export async function sendAcpMessage(
     context?: MoiContext
   }
 ): Promise<void> {
-  if (config.supportsImages === false) {
+  const images = config.supportsImages ?? (await agentTakesImages(config, input))
+  if (!images) {
     await materializeAttachmentPaths(input.workspaceId, input.attachments)
   }
   const prepared = prepareAttachmentMessage(
     input.workspaceId,
     input.content,
     input.attachments,
-    config.supportsImages !== false
+    images
   )
   if (!prepared.text) return
   const blocks = buildPrompt(prepared)
@@ -603,9 +639,10 @@ export async function sendAcpMessage(
       })
       // A real session start carries the same model state the picker would
       // otherwise open a throwaway session for — keep the cache current.
-      cacheAcpModelState(input.workspacePath, created.models, fingerprint)
+      const modelState = acpModelState(created)
+      cacheAcpModelState(input.workspacePath, modelState, fingerprint)
       const realId = created.sessionId
-      const model = input.model ?? created.models?.currentModelId
+      const model = input.model ?? modelState?.currentModelId
       if (realId !== input.sessionId) {
         aliases.set(recKey(input.workspaceId, input.sessionId), realId)
         await renameSessionReferences(
@@ -621,7 +658,8 @@ export async function sendAcpMessage(
         sessionId: realId,
         client,
         config,
-        model
+        model,
+        modelConfigId: modelState?.configId
       })
       await applyNoPromptMode(client, config, realId)
       if (input.model) await setSessionModel(config, rec, client, input.model)
@@ -681,7 +719,18 @@ export async function sendAcpMessage(
     debug(`${config.id} queued send ws=${rec.workspaceId} session=${rec.sessionId}`)
     return
   }
-  await runPrompt(config, rec, blocks)
+  await startPrompt(config, rec, blocks)
+}
+
+// Starting the agent fails again inside the send, where the error reaches the
+// chat, so a failure here only picks the image default.
+async function agentTakesImages(config: AcpProviderConfig, ctx: AcpSpawnContext): Promise<boolean> {
+  try {
+    const client = await getAcpClient(await config.spawn(ctx))
+    return client.initializeResult?.agentCapabilities?.promptCapabilities?.image === true
+  } catch {
+    return true
+  }
 }
 
 // Model switches rebuild the agent on some backends; providers that need a
@@ -694,7 +743,15 @@ async function setSessionModel(
   modelId: string
 ): Promise<void> {
   try {
-    await client.rpc('session/set_model', { sessionId: rec.sessionId, modelId })
+    if (rec.modelConfigId) {
+      await client.rpc('session/set_config_option', {
+        sessionId: rec.sessionId,
+        configId: rec.modelConfigId,
+        value: modelId
+      })
+    } else {
+      await client.rpc('session/set_model', { sessionId: rec.sessionId, modelId })
+    }
     rec.model = modelId
     rec.acc.setModel(modelId)
   } catch (err) {
@@ -723,7 +780,7 @@ export async function interruptAcpRun(
     )
     // `session/cancel` is a notification: the in-flight `session/prompt`
     // resolves with stopReason "cancelled", which is where the stop is
-    // broadcast from (runPrompt).
+    // broadcast from (endPrompt).
     client.notify('session/cancel', { sessionId: rec.sessionId })
   } catch (err) {
     broadcast(rec.workspaceId, {

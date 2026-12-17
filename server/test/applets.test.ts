@@ -1,10 +1,19 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync
+} from 'node:fs'
 import { dirname, join } from 'path'
 
 import {
   buildApplets,
   getAppletPaths,
+  getAppletRevision,
   parseAppletTail,
   serveApplet,
   serveWorkspaceFile
@@ -83,13 +92,63 @@ describe('serveApplet', () => {
     const res = await serveApplet('view', 'editor', 'index.js', WS, BASE)
     expect(res.status).toBe(200)
     expect(res.headers.get('cache-control')).toBe('private, no-cache')
-    const etag = res.headers.get('etag')
+    const etag = res.headers.get('etag')!
     expect(etag).toBeTruthy()
 
     const revalidated = await serveApplet('view', 'editor', 'index.js', WS, BASE, etag)
     expect(revalidated.status).toBe(304)
     expect(revalidated.headers.get('etag')).toBe(etag)
     expect(await revalidated.text()).toBe('')
+  })
+
+  test('a proxy-weakened ETag on the entry still revalidates to 304', async () => {
+    // Cloudflare rewrites a strong ETag as `W/"…"` when it compresses the body,
+    // and the browser echoes that form back. An exact compare never matched it,
+    // so every load behind the proxy was a full download.
+    seedApplet('views', 'editor', { 'index.js': 'export default 1' })
+    const etag = (await serveApplet('view', 'editor', 'index.js', WS, BASE)).headers.get('etag')!
+    const revalidated = await serveApplet('view', 'editor', 'index.js', WS, BASE, `W/${etag}`)
+    expect(revalidated.status).toBe(304)
+  })
+
+  test('the entry asked for by its current revision is immutable', async () => {
+    seedApplet('views', 'editor', { 'index.js': 'export default 1' })
+    const revision = getAppletRevision(WS, 'view', 'editor')!
+    const res = await serveApplet('view', 'editor', 'index.js', WS, BASE, undefined, revision)
+    expect(res.status).toBe(200)
+    expect(res.headers.get('cache-control')).toBe('private, max-age=604800, immutable')
+    expect(await res.text()).toContain('export default 1')
+  })
+
+  test('a revision that is not the build on disk keeps revalidating', async () => {
+    // The url must never pin bytes it does not name: a client still holding the
+    // previous build's revision gets the new bytes, but not as immutable.
+    seedApplet('views', 'editor', { 'index.js': 'export default 1' })
+    const before = getAppletRevision(WS, 'view', 'editor')!
+    seedApplet('views', 'editor', { 'index.js': 'export default "rebuilt"' })
+    expect(getAppletRevision(WS, 'view', 'editor')).not.toBe(before)
+
+    const stale = await serveApplet('view', 'editor', 'index.js', WS, BASE, undefined, before)
+    expect(stale.headers.get('cache-control')).toBe('private, no-cache')
+    expect(await stale.text()).toContain('rebuilt')
+
+    const invented = await serveApplet(
+      'view',
+      'editor',
+      'index.js',
+      WS,
+      BASE,
+      undefined,
+      'anything'
+    )
+    expect(invented.headers.get('cache-control')).toBe('private, no-cache')
+  })
+
+  test('a revision only makes the entry immutable, not other unhashed files', async () => {
+    seedApplet('views', 'editor', { 'index.js': 'export default 1', 'extra.js': 'export {}' })
+    const revision = getAppletRevision(WS, 'view', 'editor')!
+    const res = await serveApplet('view', 'editor', 'extra.js', WS, BASE, undefined, revision)
+    expect(res.headers.get('cache-control')).toBe('private, no-cache')
   })
 
   test('a stale ETag on the entry still serves fresh bytes (200)', async () => {
@@ -234,7 +293,7 @@ describe('serveWorkspaceFile (resolveUrl streaming)', () => {
     // `private` keeps the user's file off any shared/edge cache; `no-cache`
     // forces the browser to revalidate so an agent-rewritten file isn't stale.
     expect(res.headers.get('cache-control')).toBe('private, no-cache')
-    const etag = res.headers.get('etag')
+    const etag = res.headers.get('etag')!
     expect(etag).toBeTruthy()
 
     const revalidated = await serveWorkspaceFile(WS, 'clips/a.mp4', undefined, etag)
@@ -264,6 +323,30 @@ describe('serveWorkspaceFile (resolveUrl streaming)', () => {
     const res = await serveWorkspaceFile(WS, 'clips/a.mp4', undefined, etag1)
     expect(res.status).toBe(200) // the stale validator must not win a 304
     expect(res.headers.get('etag')).not.toBe(etag1)
+  })
+
+  test('a same-length rewrite with an identical mtime changes the ETag', async () => {
+    // Coarse clocks (Linux < 6.13 ticks, 1s filesystems) give two quick
+    // rewrites the same mtime; pin it so the collision happens on every machine.
+    const now = new Date()
+    seedFile('clips/a.mp4', new Uint8Array([1, 2, 3, 4]))
+    utimesSync(join(WS, 'clips/a.mp4'), now, now)
+    const etag1 = (await serveWorkspaceFile(WS, 'clips/a.mp4')).headers.get('etag')!
+    seedFile('clips/a.mp4', new Uint8Array([9, 8, 7, 6]))
+    utimesSync(join(WS, 'clips/a.mp4'), now, now)
+    const res = await serveWorkspaceFile(WS, 'clips/a.mp4', undefined, etag1)
+    expect(res.status).toBe(200)
+    expect(res.headers.get('etag')).not.toBe(etag1)
+  })
+
+  test('a settled file revalidates on size and mtime alone', async () => {
+    seedFile('clips/a.mp4', new Uint8Array([1, 2, 3, 4]))
+    const old = new Date(Date.now() - 60_000)
+    utimesSync(join(WS, 'clips/a.mp4'), old, old)
+    const first = await serveWorkspaceFile(WS, 'clips/a.mp4')
+    const etag = first.headers.get('etag')!
+    expect(etag.replace(/"/g, '').split('-')).toHaveLength(2)
+    expect((await serveWorkspaceFile(WS, 'clips/a.mp4', undefined, etag)).status).toBe(304)
   })
 
   test('a range request still carries the private cache headers', async () => {
