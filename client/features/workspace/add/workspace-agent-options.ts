@@ -44,15 +44,15 @@ export function getWorkspaceAgentOptions(
       disabledCommand: disabled ? instruction.command : undefined
     }
   })
-  // ACP agents are the user's own list, so each one shows, with the reason it
+  // ACP harnesses are the user's own list, so each one shows, with the reason it
   // cannot run when its command is missing.
   const acp = orderHarnesses(Object.keys(statuses).filter(isAcpHarness)).map(harness => {
     const availability = statuses[harness]?.availability
-    const agent = statuses[harness]?.agent
+    const info = statuses[harness]?.acp
     const disabled = !installed(harness)
     return {
       harness,
-      ...(agent && { agent }),
+      ...(info && { acp: info }),
       description: harnessDescription(harness),
       disabled,
       disabledReason:

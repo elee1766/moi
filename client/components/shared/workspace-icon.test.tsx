@@ -11,7 +11,7 @@ test('workspace icon paints themed glyphs with primary foreground', () => {
   const html = renderToStaticMarkup(
     <WorkspaceIcon
       icon={{ type: 'glyph', value: 'rocket', background: 'theme' }}
-      harness="codex"
+      fallbackIcon={harnessIcon('codex')}
       workspaceTheme={{ font: 'sans', color: 'rose', radius: 'soft', agent: 'boxy' }}
     />
   )
@@ -27,10 +27,10 @@ test('workspace icon renders uploads and provider fallbacks as images', () => {
   const upload = renderToStaticMarkup(
     <WorkspaceIcon
       icon={{ type: 'upload', value: 'data:image/webp;base64,upload' }}
-      harness="codex"
+      fallbackIcon={harnessIcon('codex')}
     />
   )
-  const provider = renderToStaticMarkup(<WorkspaceIcon harness="codex" />)
+  const provider = renderToStaticMarkup(<WorkspaceIcon fallbackIcon={harnessIcon('codex')} />)
 
   expect(upload).toContain('src="data:image/webp;base64,upload"')
   expect(provider).toContain(`src="${harnessIcon('codex')}"`)
@@ -38,10 +38,10 @@ test('workspace icon renders uploads and provider fallbacks as images', () => {
 
 test('renders a chosen glyph or emoji without falling back to the provider image', () => {
   const glyph = renderToStaticMarkup(
-    <WorkspaceIcon harness="codex" icon={{ type: 'glyph', value: 'leaf' }} />
+    <WorkspaceIcon fallbackIcon={harnessIcon('codex')} icon={{ type: 'glyph', value: 'leaf' }} />
   )
   const emoji = renderToStaticMarkup(
-    <WorkspaceIcon harness="codex" icon={{ type: 'emoji', value: '💡' }} />
+    <WorkspaceIcon fallbackIcon={harnessIcon('codex')} icon={{ type: 'emoji', value: '💡' }} />
   )
 
   expect(glyph).toContain('<svg')

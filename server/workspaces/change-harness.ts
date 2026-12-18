@@ -37,7 +37,7 @@ export async function changeWorkspaceHarness(ws: WorkspaceEntry, next: HarnessTy
     const harness = harnessFor(current)
     if (!isSwitchableHarness(previousHarness) || !isSwitchableHarness(next))
       throw new HarnessTransitionError('This workspace’s agent cannot be changed')
-    // An ACP agent must be in the user's agent list.
+    // An ACP harness must be in the user's harness list.
     if (!isHarnessType(next)) throw new HarnessTransitionError('This agent is not set up')
     if (next === previousHarness) {
       // A synced reference has no saved choice until the member picks an agent.

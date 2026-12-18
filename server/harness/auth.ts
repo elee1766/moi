@@ -300,7 +300,7 @@ export const harnessStore = createHarnessStore({
     }
     if (!harness.authStatus) {
       // The agent's own check, else (OpenClaw) its executable on PATH. Every
-      // ACP agent has its own check.
+      // ACP harness has its own check.
       if (harness.availability) return harness.availability()
       return isAcpHarness(harness.id)
         ? { status: 'available' }

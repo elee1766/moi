@@ -11,14 +11,14 @@ import { z } from 'zod'
 
 afterEach(() => setAppSettingsDir(DATA_DIR))
 
-test('ACP agents from the agent list register as acp:<id> harnesses', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'acp-agents-'))
+test('entries in the harness list register as acp:<id> harnesses', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'acp-harnesses-'))
   try {
     setAppSettingsDir(dir)
     await writeFile(
       join(dir, 'settings.json'),
       JSON.stringify({
-        agents: [
+        harnesses: [
           { id: 'sh-agent', name: 'Shell agent', command: 'sh', args: ['-c', 'true'] },
           { id: 'gone', command: 'moi-test-command-that-does-not-exist' },
           { id: 'Bad Id', command: 'sh' }
@@ -37,8 +37,8 @@ test('ACP agents from the agent list register as acp:<id> harnesses', async () =
       status: 'unavailable',
       code: 'not-installed'
     })
-    // A workspace whose agent left the list keeps its id and says it cannot run,
-    // even when the agent's id is also a command on PATH.
+    // A workspace whose harness left the list keeps its id and says it cannot
+    // run, even when the harness id is also a command on PATH.
     expect(harnessFor('acp:unknown').id).toBe('acp:unknown')
     expect(await harnessFor('acp:sh').availability!()).toMatchObject({ status: 'unavailable' })
   } finally {

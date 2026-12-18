@@ -3,8 +3,8 @@ import claudeIcon from '@/client/assets/claude.svg'
 import hermesIcon from '@/client/assets/hermes.png'
 import openaiIcon from '@/client/assets/openai.svg'
 import openclawIcon from '@/client/assets/openclaw.svg'
-import { BUILTIN_HARNESS_LABEL, acpAgentId, isAcpHarness } from '@/lib/harness-types'
-import type { AcpAgentInfo, BuiltinHarnessType, HarnessType } from '@/lib/types'
+import { BUILTIN_HARNESS_LABEL, acpHarnessId, isAcpHarness } from '@/lib/harness-types'
+import type { AcpHarnessInfo, BuiltinHarnessType, HarnessType } from '@/lib/types'
 
 const builtinDescription: Record<BuiltinHarnessType, string> = {
   'claude-code': 'Anthropic',
@@ -20,21 +20,22 @@ const builtinIcon: Record<BuiltinHarnessType, string> = {
   hermes: hermesIcon
 }
 
-// `agent` describes an ACP agent (from the harness status response, see
-// useAcpAgentInfo). Without it an ACP agent shows its id and the generic icon.
+// `acp` describes a user-configured ACP harness (from the harness status
+// response, see useAcpHarnessInfo). Without it one shows its id and the
+// generic icon.
 
-export function harnessLabel(harness: HarnessType, agent?: AcpAgentInfo): string {
-  if (isAcpHarness(harness)) return agent?.name ?? acpAgentId(harness)
+export function harnessLabel(harness: HarnessType, acp?: AcpHarnessInfo): string {
+  if (isAcpHarness(harness)) return acp?.name ?? acpHarnessId(harness)
   return BUILTIN_HARNESS_LABEL[harness]
 }
 
-// Registry descriptions vary in length, so ACP agents share one subtitle.
+// Registry descriptions vary in length, so ACP harnesses share one subtitle.
 export function harnessDescription(harness: HarnessType): string {
   if (isAcpHarness(harness)) return 'ACP agent'
   return builtinDescription[harness]
 }
 
-export function harnessIcon(harness: HarnessType, agent?: AcpAgentInfo): string {
-  if (isAcpHarness(harness)) return agent?.icon ?? acpIcon
+export function harnessIcon(harness: HarnessType, acp?: AcpHarnessInfo): string {
+  if (isAcpHarness(harness)) return acp?.icon ?? acpIcon
   return builtinIcon[harness]
 }

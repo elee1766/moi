@@ -850,8 +850,8 @@ describe('Workspace', () => {
       api: {
         '/api/harnesses/status': {
           ...HARNESSES,
-          'acp:cline': { availability: { status: 'available' }, agent: { name: 'Cline' } },
-          'acp:amp-acp': { availability: { status: 'available' }, agent: { name: 'Amp' } }
+          'acp:cline': { availability: { status: 'available' }, acp: { name: 'Cline' } },
+          'acp:amp-acp': { availability: { status: 'available' }, acp: { name: 'Amp' } }
         }
       }
     }

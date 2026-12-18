@@ -34,9 +34,10 @@ export function pickAppSettingsPatch(body: Record<string, unknown>): AppSettings
   return picked as AppSettingsPatch
 }
 
-// `agents` is the ACP agent list (harness/acp/agents.ts). `moi agents` edits
-// it; the settings API neither returns nor changes it.
-type StoredSettings = AppSettings & { agents?: unknown[] }
+// `harnesses` is the list of user-configured ACP harnesses
+// (harness/acp/harnesses.ts). `moi harnesses` edits it; the settings API
+// neither returns nor changes it.
+type StoredSettings = AppSettings & { harnesses?: unknown[] }
 
 let _dir = DATA_DIR
 let _store: Conf<StoredSettings> | null = null
@@ -56,20 +57,20 @@ function store(): Conf<StoredSettings> {
       showOnboarding: { type: 'boolean', default: true },
       // Entries are checked one by one when read, so a bad entry does not
       // make the whole settings file invalid.
-      agents: { type: 'array' }
+      harnesses: { type: 'array' }
     }
   })
   return _store
 }
 
-function withoutAgents(stored: StoredSettings): AppSettings {
+function withoutHarnesses(stored: StoredSettings): AppSettings {
   const settings: Partial<StoredSettings> = { ...stored }
-  delete settings.agents
+  delete settings.harnesses
   return settings as AppSettings
 }
 
 export function getAppSettings(): AppSettings {
-  return withoutAgents(store().store)
+  return withoutHarnesses(store().store)
 }
 
 // Conf's own path, without opening the store: opening reads the file, which
@@ -78,16 +79,16 @@ export function appSettingsPath(): string {
   return join(_dir, 'settings.json')
 }
 
-// The raw agent list; harness/acp/agents.ts parses it.
-export function getAcpAgentList(): unknown[] {
-  return store().get('agents') ?? []
+// The raw harness list; harness/acp/harnesses.ts parses it.
+export function getAcpHarnessList(): unknown[] {
+  return store().get('harnesses') ?? []
 }
 
 // Read and write in one synchronous step, so no other write in this process
 // lands in between.
-export function updateAcpAgentList(update: (agents: unknown[]) => unknown[]): void {
+export function updateAcpHarnessList(update: (harnesses: unknown[]) => unknown[]): void {
   const settings = store()
-  settings.set('agents', update(settings.get('agents') ?? []))
+  settings.set('harnesses', update(settings.get('harnesses') ?? []))
 }
 
 // Merge a partial settings object over the stored one and return the result.
@@ -97,5 +98,5 @@ export function updateAcpAgentList(update: (agents: unknown[]) => unknown[]): vo
 export function saveAppSettings(patch: AppSettingsPatch): AppSettings {
   const settings = store()
   if (Object.keys(patch).length > 0) settings.set(patch)
-  return withoutAgents(settings.store)
+  return withoutHarnesses(settings.store)
 }

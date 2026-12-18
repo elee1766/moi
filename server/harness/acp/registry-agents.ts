@@ -1,14 +1,15 @@
 // The public ACP registry (https://agentclientprotocol.com/registry), used by
-// `moi agents add` only. Adding a registry agent installs its pinned version
-// into `acp-agents/<id>/<version>/` in the data dir and stores the resulting
-// command in the agent list, so the server never fetches or downloads code.
-import { chmod, mkdir, rm } from 'node:fs/promises'
-import { basename, join, sep } from 'node:path'
+// `moi harnesses add` only. Adding a registry agent installs its pinned
+// version into `acp-agents/<id>/<version>/` in the data dir and stores the
+// resulting command in the harness list, so the server never fetches or
+// downloads code.
+import { chmod, mkdir, rename, rm, rmdir } from 'node:fs/promises'
+import { basename, dirname, join, relative, sep } from 'node:path'
 
 import { z } from 'zod'
 
 import { DATA_DIR } from '../../data-dir'
-import type { AcpAgentEntry } from './agents'
+import type { AcpHarnessConfig } from './harnesses'
 
 const REGISTRY_URL = 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json'
 // A single path segment: no `..`, no separators.
@@ -96,59 +97,74 @@ export function registryInstall(agent: RegistryAgent): RegistryInstall | null {
   return null
 }
 
+// Where the executable is when the install lives in `dir`.
+async function commandIn(install: RegistryInstall, dir: string): Promise<string | null> {
+  if (install.kind === 'binary') return join(dir, relative(install.dir, install.command))
+  if (install.kind === 'uv') return join(dir, 'venv', 'bin', packageName(install.target.package))
+  return npmBin(dir, install.target.package)
+}
+
 // The installed executable, or null when the agent is not installed yet.
 export async function installedCommand(install: RegistryInstall): Promise<string | null> {
-  const command =
-    install.kind === 'binary'
-      ? install.command
-      : install.kind === 'uv'
-        ? join(install.dir, 'bin', packageName(install.target.package))
-        : await npmBin(install.dir, install.target.package)
+  const command = await commandIn(install, install.dir)
   return command && (await Bun.file(command).exists()) ? command : null
 }
 
-// Install once per version, then return the agent-list fields that launch it.
+// Install once per version, then return the harness-list fields that launch
+// it. The install runs in a sibling folder that moves into place only once it
+// is complete, so a failed install leaves no partial version behind.
 export async function installRegistryAgent(
   agent: RegistryAgent,
   install: RegistryInstall
-): Promise<Pick<AcpAgentEntry, 'command' | 'args' | 'env'>> {
+): Promise<Pick<AcpHarnessConfig, 'command' | 'args' | 'env'>> {
   let command = await installedCommand(install)
   if (!command) {
-    await rm(install.dir, { recursive: true, force: true })
-    await mkdir(install.dir, { recursive: true })
+    const staging = join(dirname(install.dir), `.staging-${basename(install.dir)}-${process.pid}`)
+    await rm(staging, { recursive: true, force: true })
+    await mkdir(staging, { recursive: true })
     try {
-      command = await runInstall(install)
-    } catch (err) {
+      await runInstall(install, staging)
       await rm(install.dir, { recursive: true, force: true })
+      await rename(staging, install.dir)
+    } catch (err) {
+      await rm(staging, { recursive: true, force: true })
+      // The agent's folder too, when no other version is in it.
+      await rmdir(dirname(install.dir)).catch(() => {})
       throw err
     }
+    command = await installedCommand(install)
+    if (!command) throw new Error(`${agent.name} did not install an executable`)
   }
   const { args = [], env } = install.target
   return { command, args, ...(env && { env }) }
 }
 
-async function runInstall(install: RegistryInstall): Promise<string> {
-  const { dir } = install
+// Installs into `dir`. Every kind must still run after `dir` is moved.
+async function runInstall(install: RegistryInstall, dir: string): Promise<void> {
   if (install.kind === 'binary') {
-    await downloadBinary(install.target, dir, install.command)
-    return install.command
+    await downloadBinary(install.target, dir, (await commandIn(install, dir))!)
+    return
   }
+  const { package: spec } = install.target
   if (install.kind === 'npm') {
     // Bun runs moi, so it is always there. `--trust` lets the agent's own
-    // install script run, as npm would.
-    await run([process.execPath, 'add', '--cwd', dir, '--trust', install.target.package])
-    const command = await npmBin(dir, install.target.package)
-    if (!command) throw new Error(`${install.target.package} has no executable to run`)
-    return command
+    // install script run, as npm would. Its `.bin` links are relative.
+    await run([process.execPath, 'add', '--cwd', dir, '--trust', spec])
+    if (!(await commandIn(install, dir))) throw new Error(`${spec} has no executable to run`)
+    return
   }
-  await run(['uv', 'tool', 'install', install.target.package], {
-    UV_TOOL_DIR: join(dir, 'tools'),
-    UV_TOOL_BIN_DIR: join(dir, 'bin')
-  })
-  const command = join(dir, 'bin', packageName(install.target.package))
-  if (!(await Bun.file(command).exists()))
-    throw new Error(`${install.target.package} did not install ${command}`)
-  return command
+  // A relocatable venv: its scripts find Python relative to themselves.
+  const venv = join(dir, 'venv')
+  await run(['uv', 'venv', '--quiet', '--relocatable', venv])
+  await run(['uv', 'pip', 'install', '--python', join(venv, 'bin', 'python'), pipRequirement(spec)])
+  const command = (await commandIn(install, dir))!
+  if (!(await Bun.file(command).exists())) throw new Error(`${spec} did not install ${command}`)
+}
+
+// uvx takes `name@1.2.3`; pip takes `name==1.2.3`.
+function pipRequirement(spec: string): string {
+  const pinned = /^([^@\s]+)@([\w.!+-]+)$/.exec(spec)
+  return pinned ? `${pinned[1]}==${pinned[2]}` : spec
 }
 
 // `@scope/name@1.2.3` → `@scope/name`; `name==1.2.3` → `name`.

@@ -1,11 +1,11 @@
 // The Harness object every ACP agent shares. Spec-following agents get one
-// from an entry in the agent list (acpAgentHarness); agents with protocol
+// from an entry in the harness list (configuredAcpHarness); agents with protocol
 // quirks build one in their own folder and override only what differs
 // (discovery, availability, skills location). Session, list, model and process
 // wiring lives here.
 import type { Harness, HarnessCapabilities } from '../types'
 import type { AcpHarnessType, HarnessAvailability, HarnessType } from '@/lib/types'
-import { acpAgentId } from '@/lib/harness-types'
+import { acpHarnessId } from '@/lib/harness-types'
 
 import { acpWorkspacePreview, listAcpModels, listAcpSessions } from './discovery'
 import {
@@ -20,11 +20,12 @@ import {
   restartAcpWorkspaceWhenIdle,
   sendAcpMessage
 } from './session'
-import type { AcpAgentEntry } from './agents'
+import type { AcpHarnessConfig } from './harnesses'
 import { archiveAcpSession } from './archived'
 import { getAcpProcessInfo, killAcpWorkspace, killAllAcpClients } from './client'
 import { findCommand } from '../executable'
 import { loginShellPath } from '../shell-path'
+import { getHarnessSecretEnv } from '../../workspaces/env'
 
 export type AcpHarnessOptions = {
   config: AcpProviderConfig & { id: HarnessType }
@@ -121,11 +122,11 @@ export function createAcpHarness({
   }
 }
 
-// A workspace whose agent left the list keeps its harness id. It reports the
-// agent as missing and never starts a process.
-export function removedAgentHarness(harness: AcpHarnessType): Harness {
-  const id = acpAgentId(harness)
-  const reason = `The agent "${id}" was removed. Add it again with \`moi agents add\` or pick another agent in settings.`
+// A workspace whose harness left the list keeps its harness id. It reports the
+// harness as missing and never starts a process.
+export function removedAcpHarness(harness: AcpHarnessType): Harness {
+  const id = acpHarnessId(harness)
+  const reason = `The harness "${id}" was removed. Add it again with \`moi harnesses add\` or pick another agent in settings.`
   return createAcpHarness({
     label: id,
     executable: () => null,
@@ -138,28 +139,30 @@ export function removedAgentHarness(harness: AcpHarnessType): Harness {
   })
 }
 
-// A harness for an agent-list entry. No mode is forced: permission requests
+// A harness for a harness-list entry. No mode is forced: permission requests
 // are approved by the client (./client.ts), which is what moi's trust model
 // asks for, and works for any agent whatever its mode ids are.
-export function acpAgentHarness(harness: AcpHarnessType, agent: AcpAgentEntry): Harness {
-  const executable = () => findCommand(agent.command)
+export function configuredAcpHarness(harness: AcpHarnessType, config: AcpHarnessConfig): Harness {
+  const executable = () => findCommand(config.command)
   return createAcpHarness({
-    label: agent.name,
+    label: config.name,
     executable,
-    unavailableReason: `${agent.name} is not installed: \`${agent.command}\` was not found on PATH`,
+    unavailableReason: `${config.name} is not installed: \`${config.command}\` was not found on PATH`,
     config: {
       id: harness,
       provider: 'acp',
       async spawn(ctx) {
         const command = executable()
-        if (!command) throw new Error(`${agent.command} not found on PATH`)
+        if (!command) throw new Error(`${config.command} not found on PATH`)
+        // Values from `moi harnesses add` live in the secret store.
+        const env = { ...config.env, ...(await getHarnessSecretEnv(config.id)) }
         return {
           name: harness,
           command,
-          args: agent.args,
+          args: config.args,
           workspacePath: ctx.workspacePath,
-          ...(agent.env ? { env: agent.env } : {}),
-          ...(agent.auth ? { authMethod: agent.auth } : {})
+          ...(Object.keys(env).length ? { env } : {}),
+          ...(config.auth ? { authMethod: config.auth } : {})
         }
       }
     }

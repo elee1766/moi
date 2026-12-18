@@ -1,4 +1,4 @@
-// Generic ACP vocabulary, for agents from the agent list. The spec gives a
+// Generic ACP vocabulary, for user-configured ACP harnesses. The spec gives a
 // display-ready `title` ("Run command") and the raw arguments as `rawInput`, so
 // the label is the title and the brief comes from the argument that names the
 // target.

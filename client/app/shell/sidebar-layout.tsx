@@ -4,7 +4,11 @@ import { IconPlus, IconSmartHome } from '@tabler/icons-react'
 import { Link, useLocation } from 'wouter'
 
 import { homePath, useAppConfig } from '@/client/api/app-config'
-import { useReorderWorkspaces, useWorkspaces } from '@/client/features/home/api'
+import {
+  type WorkspaceListItem,
+  useReorderWorkspaces,
+  useWorkspaces
+} from '@/client/features/home/api'
 import {
   UpdateButton as UpdateButtonComponent,
   useUpdateControl
@@ -14,7 +18,7 @@ import { useAccount } from '@/client/features/account/account-provider'
 import { AccountMenu } from '@/client/features/account/account-menu'
 import { ReorderableList } from '@/client/components/shared/reorderable-list'
 import type { ReorderableRenderState } from '@/client/components/shared/reorderable-list'
-import { WorkspaceHarnessIcon } from '@/client/features/workspace/workspace-harness-icon'
+import { WorkspaceIcon } from '@/client/components/shared/workspace-icon'
 import { Button, buttonVariants } from '@/client/components/ui/button'
 import {
   Tooltip,
@@ -24,7 +28,6 @@ import {
 } from '@/client/components/ui/tooltip'
 import { workspaceDisplayName } from '@/client/features/workspace/workspace-presentation'
 import { cn } from '@/client/lib/cn'
-import type { WorkspaceEntry } from '@/lib/types'
 
 function sidebarNavButtonClass(active: boolean): string {
   return cn(
@@ -54,7 +57,7 @@ export function SidebarLayout({ children, showWorkspaces = true }: SidebarLayout
 }
 
 type SidebarProps = {
-  workspaces: WorkspaceEntry[]
+  workspaces: WorkspaceListItem[]
 }
 
 function Sidebar({ workspaces }: SidebarProps) {
@@ -137,7 +140,7 @@ function UpdateButton() {
 }
 
 type WorkspaceButtonProps = {
-  workspace: WorkspaceEntry
+  workspace: WorkspaceListItem
   dragOverlay?: boolean
   dragState?: ReorderableRenderState
 }
@@ -161,9 +164,9 @@ function WorkspaceButton({ workspace, dragOverlay = false, dragState }: Workspac
         active && !dragOverlay && 'bg-accent text-accent-foreground'
       )}
     >
-      <WorkspaceHarnessIcon
+      <WorkspaceIcon
         icon={workspace.icon}
-        harness={workspace.harness}
+        fallbackIcon={workspace.fallbackIcon}
         workspaceTheme={workspace.theme}
         className="size-7 shrink-0 rounded-md transition-[border-radius] duration-100 ease-out motion-reduce:transition-none"
       />

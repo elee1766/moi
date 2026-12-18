@@ -103,20 +103,22 @@ Current harnesses:
 | OpenClaw (gateway)      | `openclaw/session.ts`    | `openclaw/adapter.ts`    | shipped, experimental |
 | Codex (app-server)      | `codex/session.ts`       | `codex/adapter.ts`       | shipped, experimental |
 | Hermes (ACP)            | `acp/session.ts`         | `acp/adapter.ts`         | shipped, experimental |
-| ACP agents (`acp:<id>`) | `acp/session.ts`         | `acp/adapter.ts`         | experimental          |
+| ACP (`acp:<id>`)        | `acp/session.ts`         | `acp/adapter.ts`         | experimental          |
 
 `acp/` is the odd one out: it is **not** a harness, it is the shared
 implementation of the Agent Client Protocol (stdio JSON-RPC). Two kinds of
 harness are built on it:
 
-- **ACP agents** that follow the spec need no code. Each entry in the
-  `agents` list of `settings.json` in the data dir becomes the harness
-  `acp:<id>`, built by `acpAgentHarness`. `moi agents` adds and removes
-  entries. Adding an agent from the
+- **User-configured harnesses** run ACP agents that follow the spec and need
+  no code. Each entry in the `harnesses` list of `settings.json` in the data
+  dir becomes the harness `acp:<id>`, built by `configuredAcpHarness`.
+  `moi harnesses` adds and removes entries. Adding an agent from the
   [ACP registry](https://agentclientprotocol.com/registry) installs its pinned
   version into `acp-agents/<id>/<version>/` in the data dir; the server never
-  fetches the registry or downloads an agent. An entry can set `"auth"` to an
-  ACP auth method id, sent with `authenticate` after `initialize`.
+  fetches the registry or downloads an agent. Environment variables entered
+  in `moi harnesses add` go to the secret store (`harness:<id>`), merged over
+  the entry's own `env`. An entry can set `"auth"` to an ACP auth method id,
+  sent with `authenticate` after `initialize`.
 
 - **Agents with protocol quirks** get a provider folder that builds a harness
   with `createAcpHarness` and overrides only what differs. `hermes/` is one: it
@@ -131,9 +133,9 @@ acp/                  provider-agnostic protocol
   adapter.ts          session/update → Turn/ToolCall (+ chunk accumulation)
   session.ts          per-session state machine, driven by AcpProviderConfig
   discovery.ts        session/list, model catalog, home-card preview
-  agents.ts           the user's agent list (settings.json `agents`)
-  registry-agents.ts  ACP registry install, used by `moi agents add`
-  harness.ts          createAcpHarness, acpAgentHarness
+  harnesses.ts        the user's harness list (settings.json `harnesses`)
+  registry-agents.ts  ACP registry install, used by `moi harnesses add`
+  harness.ts          createAcpHarness, configuredAcpHarness
 hermes/               provider specifics only
   discovery.ts        profile discovery (the importable "agents")
   index.ts            AcpProviderConfig + Harness overrides

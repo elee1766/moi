@@ -32,7 +32,7 @@ test('registry agents install into their own versioned folder in the data dir', 
 test('registry agents cannot name a path outside their folder', () => {
   expect(registryInstall(agent('escape', { binary: binary('../../outside') }))).toBeNull()
   expect(registryInstall(agent('../up', { npx: { package: 'x@1' } }))).toBeNull()
-  // `moi agents remove` deletes this folder, so `..` must not reach the data dir.
+  // `moi harnesses remove` deletes this folder, so `..` must not reach the data dir.
   expect(registryAgentDir('..')).toBeNull()
   expect(registryAgentDir('a/b')).toBeNull()
 })

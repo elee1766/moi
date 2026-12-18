@@ -1,4 +1,4 @@
-import { useAcpAgentInfo } from '@/client/features/harness/api'
+import { useAcpHarnessInfo } from '@/client/features/harness/api'
 import { harnessIcon, harnessLabel } from '@/client/lib/harness-presentation'
 import type { WorkspaceSuggestion, WorkspaceEntry, HarnessType } from '@/lib/types'
 
@@ -7,15 +7,15 @@ type WorkspaceAgentIconsProps = {
 }
 
 export function WorkspaceAgentIcons({ harnesses }: WorkspaceAgentIconsProps) {
-  const agentOf = useAcpAgentInfo(harnesses)
-  const label = harnesses.map(harness => harnessLabel(harness, agentOf(harness))).join(', ')
+  const acpInfo = useAcpHarnessInfo(harnesses)
+  const label = harnesses.map(harness => harnessLabel(harness, acpInfo(harness))).join(', ')
 
   return (
     <span role="img" aria-label={label} className="inline-flex shrink-0 items-center -space-x-0.5">
       {harnesses.map(harness => (
         <img
           key={harness}
-          src={harnessIcon(harness, agentOf(harness))}
+          src={harnessIcon(harness, acpInfo(harness))}
           alt=""
           className="size-4 shrink-0 rounded-full bg-muted ring-2 ring-muted"
         />

@@ -15,7 +15,7 @@ import {
 import { Button } from '@/client/components/ui/button'
 import { Input } from '@/client/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/client/components/ui/popover'
-import { WorkspaceHarnessIcon } from '@/client/features/workspace/workspace-harness-icon'
+import { WorkspaceIcon } from '@/client/components/shared/workspace-icon'
 import { useDeleteWorkspace } from '@/client/features/home/api'
 import { useWorkspaceLayoutCtx } from '@/client/features/workspace/workspace-layout-context'
 import { harnessIcon, harnessLabel } from '@/client/lib/harness-presentation'
@@ -117,7 +117,7 @@ function WorkspaceNameSetting() {
 }
 
 function WorkspaceIconSetting() {
-  const { layout, harness } = useWorkspaceLayoutCtx()
+  const { layout, fallbackIcon } = useWorkspaceLayoutCtx()
   return (
     <SettingsRow
       title="Icon"
@@ -127,9 +127,9 @@ function WorkspaceIconSetting() {
             aria-label="Change workspace icon"
             className="inline-flex cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
-            <WorkspaceHarnessIcon
+            <WorkspaceIcon
               icon={layout.icon}
-              harness={harness}
+              fallbackIcon={fallbackIcon}
               workspaceTheme={layout.theme}
               className="size-8 rounded-lg"
             />
@@ -221,8 +221,8 @@ function WorkspaceHarnessSetting() {
   const { workspaceId, harness } = useWorkspaceLayoutCtx()
   const current = harness ?? 'claude-code'
   const change = useChangeWorkspaceHarness(workspaceId)
-  // Claude, ChatGPT and the user's ACP agents; the current one stays listed
-  // even after its agent is removed.
+  // Claude, ChatGPT and the user's ACP harnesses; the current one stays
+  // listed even after its harness is removed.
   const statuses = useHarnessStatuses().data
   const options = orderHarnesses([
     'claude-code',
@@ -257,11 +257,11 @@ function WorkspaceHarnessSetting() {
                   aria-label="Agent"
                 >
                   <img
-                    src={harnessIcon(current, statuses?.[current]?.agent)}
+                    src={harnessIcon(current, statuses?.[current]?.acp)}
                     alt=""
                     className="size-4 shrink-0"
                   />
-                  {harnessLabel(current, statuses?.[current]?.agent)}
+                  {harnessLabel(current, statuses?.[current]?.acp)}
                   <IconChevronDown stroke={1.5} />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="min-w-44">
@@ -272,11 +272,11 @@ function WorkspaceHarnessSetting() {
                     {options.map(option => (
                       <DropdownMenuRadioItem key={option} value={option}>
                         <img
-                          src={harnessIcon(option, statuses?.[option]?.agent)}
+                          src={harnessIcon(option, statuses?.[option]?.acp)}
                           alt=""
                           className="size-4 shrink-0"
                         />
-                        {harnessLabel(option, statuses?.[option]?.agent)}
+                        {harnessLabel(option, statuses?.[option]?.acp)}
                       </DropdownMenuRadioItem>
                     ))}
                   </DropdownMenuRadioGroup>

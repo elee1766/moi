@@ -1,17 +1,16 @@
 import { IconLoader2 } from '@tabler/icons-react'
 
-import { WorkspaceHarnessIcon } from '@/client/features/workspace/workspace-harness-icon'
+import { WorkspaceIcon } from '@/client/components/shared/workspace-icon'
 import { Button } from '@/client/components/ui/button'
 import { WorkspaceListRow, WorkspaceListSection } from './workspace-list-section'
 import { toast } from '@/client/components/ui/toast'
 import { workspaceDisplayName } from '@/client/features/workspace/workspace-presentation'
-import type { WorkspaceEntry } from '@/lib/types'
 
-import { useRestoreWorkspace, useTrashedWorkspaces } from './api'
+import { type WorkspaceListItem, useRestoreWorkspace, useTrashedWorkspaces } from './api'
 
 export function WorkspaceTrash() {
   const trash = useTrashedWorkspaces()
-  const workspaces = trash.isSuccess ? trash.data : []
+  const workspaces = trash.isSuccess ? (trash.data ?? []) : []
   if (workspaces.length === 0) return null
   return (
     <WorkspaceListSection
@@ -26,15 +25,15 @@ export function WorkspaceTrash() {
   )
 }
 
-type TrashRowProps = { workspace: WorkspaceEntry }
+type TrashRowProps = { workspace: WorkspaceListItem }
 
 function TrashRow({ workspace }: TrashRowProps) {
   const restore = useRestoreWorkspace()
   return (
     <WorkspaceListRow>
-      <WorkspaceHarnessIcon
+      <WorkspaceIcon
         icon={workspace.icon}
-        harness={workspace.harness}
+        fallbackIcon={workspace.fallbackIcon}
         workspaceTheme={workspace.theme}
         className="size-4 shrink-0 rounded-xs"
       />

@@ -1230,8 +1230,8 @@ workspaces.post('/trash/:id/restore', async c => {
   return c.json((await mergeWorkspaceList([result.entry]))[0])
 })
 
-// Backends the create dialog can provision from scratch, besides ACP agents
-// from the agent list. OpenClaw and Hermes workspaces belong to their agents
+// Backends the create dialog can provision from scratch, besides
+// user-configured ACP harnesses. OpenClaw and Hermes workspaces belong to their agents
 // and appear in workspace suggestions.
 const CREATABLE_HARNESSES = new Set<HarnessType>(['claude-code', 'codex'])
 

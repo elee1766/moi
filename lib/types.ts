@@ -473,13 +473,13 @@ export type WorkspaceOpenRequestMessage = {
 }
 
 export type BuiltinHarnessType = 'claude-code' | 'openclaw' | 'codex' | 'hermes'
-// An ACP agent from the user's agent list (`agents` in settings.json, edited
-// with `moi agents`), by its id. Driven by the generic ACP adapter.
+// A user-configured ACP harness (`harnesses` in settings.json, edited with
+// `moi harnesses`), by its id. Driven by the generic ACP adapter.
 export type AcpHarnessType = `acp:${string}`
 export type HarnessType = BuiltinHarnessType | AcpHarnessType
 
-// What the UI shows for an ACP agent, from its agent-list entry.
-export type AcpAgentInfo = {
+// What the UI shows for a user-configured ACP harness, from its entry.
+export type AcpHarnessInfo = {
   name: string
   // Image URL. Unset falls back to the generic ACP icon.
   icon?: string
@@ -508,7 +508,7 @@ export type HarnessInstallations = Record<BuiltinHarnessType, boolean> &
 export type HarnessStatus = {
   availability: HarnessAvailability
   login?: HarnessLoginState
-  agent?: AcpAgentInfo
+  acp?: AcpHarnessInfo
 }
 export type HarnessStatuses = Record<BuiltinHarnessType, HarnessStatus> &
   Partial<Record<AcpHarnessType, HarnessStatus>>

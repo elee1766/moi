@@ -14,26 +14,27 @@ import { join, resolve } from 'node:path'
 import {
   BUILTIN_HARNESS_LABEL,
   HARNESS_ORDER,
-  acpAgentId,
+  acpHarnessId,
   acpHarness,
   isAcpHarness
 } from '@/lib/harness-types'
 import type { HarnessType } from '@/lib/types'
 
-import { findAcpAgent, listAcpAgents } from './acp/agents'
+import { findAcpHarness, listAcpHarnesses } from './acp/harnesses'
 import { listCodexWorkspaceSuggestions } from './codex/workspace-suggestions'
 import { type HermesProfile, discoverHermesProfiles } from './hermes/discovery'
 import { type OpenClawAgent, discoverOpenClawAgents } from './openclaw/discovery'
 
 // Harness names accepted by `--harness`, in the order they are listed to the
-// user: the built-in ones, then the ACP agent list. Detection order is
+// user: the built-in ones, then the user-configured ACP harnesses. Detection order is
 // separate (see detectHarness).
 export function harnessNames(): HarnessType[] {
-  return [...HARNESS_ORDER, ...listAcpAgents().map(agent => acpHarness(agent.id))]
+  return [...HARNESS_ORDER, ...listAcpHarnesses().map(config => acpHarness(config.id))]
 }
 
 export function harnessLabel(harness: HarnessType): string {
-  if (isAcpHarness(harness)) return findAcpAgent(acpAgentId(harness))?.name ?? acpAgentId(harness)
+  if (isAcpHarness(harness))
+    return findAcpHarness(acpHarnessId(harness))?.name ?? acpHarnessId(harness)
   return BUILTIN_HARNESS_LABEL[harness]
 }
 

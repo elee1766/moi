@@ -35,10 +35,10 @@ describe('app settings API', () => {
     expect(settings).toEqual({ autoUpdateSkills: false, showOnboarding: true })
   })
 
-  test('never returns the agent list, whose env may hold keys', async () => {
+  test('never returns the harness list, whose env may hold keys', async () => {
     await Bun.write(
       join(tempDir, 'settings.json'),
-      JSON.stringify({ agents: [{ id: 'a', command: 'a', env: { API_KEY: 'secret' } }] })
+      JSON.stringify({ harnesses: [{ id: 'a', command: 'a', env: { API_KEY: 'secret' } }] })
     )
     setAppSettingsDir(tempDir)
     expect(await (await api.request('/api/settings')).json()).toEqual({

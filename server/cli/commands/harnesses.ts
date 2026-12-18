@@ -1,6 +1,6 @@
-// `moi agents`: list, add and remove the agents workspaces can run on. A
-// system command: the human at the keyboard adds agents, and adding a registry
-// agent is the only point where moi downloads one.
+// `moi harnesses`: list, add and remove the harnesses workspaces can run on.
+// A system command: the human at the keyboard adds harnesses, and adding one
+// from the ACP registry is the only point where moi downloads an agent.
 import { rm } from 'node:fs/promises'
 import { basename } from 'node:path'
 
@@ -13,13 +13,13 @@ import type { BuiltinHarnessType } from '@/lib/types'
 
 import { isAgentCaller } from '../../agent-caller'
 import {
-  type AcpAgentEntry,
-  addAcpAgent,
-  isAcpAgentId,
-  listAcpAgents,
-  removeAcpAgent,
-  updateAcpAgent
-} from '../../harness/acp/agents'
+  type AcpHarnessConfig,
+  addAcpHarness,
+  isAcpHarnessId,
+  listAcpHarnesses,
+  removeAcpHarness,
+  updateAcpHarness
+} from '../../harness/acp/harnesses'
 import {
   type RegistryAgent,
   fetchAcpRegistry,
@@ -31,11 +31,12 @@ import {
 import { harnessLabel, harnessNames } from '../../harness/detect'
 import { findCommand, findHarnessExecutable } from '../../harness/executable'
 import { loginShellPath } from '../../harness/shell-path'
+import { secretBackend, setHarnessSecretEnv } from '../../workspaces/env'
 import { listWorkspaces, tildify } from '../../workspaces/registry'
 import pc from '../pc'
 import { columns, keyValue } from '../ui'
 
-async function printAgents(): Promise<void> {
+async function printHarnesses(): Promise<void> {
   await loginShellPath()
   const builtins = harnessNames().filter(h => !isAcpHarness(h)) as BuiltinHarnessType[]
   const rows = [
@@ -45,27 +46,29 @@ async function printAgents(): Promise<void> {
       'Built-in',
       findHarnessExecutable(h) ? 'Installed' : pc.dim('Not installed')
     ]),
-    ...listAcpAgents().map(agent => [
-      agent.name,
-      acpHarness(agent.id),
-      agent.registry ? 'Registry' : 'Local',
-      findCommand(agent.command) ? 'Installed' : pc.yellow('Not found')
+    ...listAcpHarnesses().map(config => [
+      config.name,
+      acpHarness(config.id),
+      config.registry ? 'Registry' : 'Local',
+      findCommand(config.command) ? 'Installed' : pc.yellow('Not found')
     ])
   ]
   console.log(
     '\n' +
       columns(
-        ['Agent', 'ID', 'Source', 'Status'].map(h => pc.dim(h)),
+        ['Harness', 'ID', 'Source', 'Status'].map(h => pc.dim(h)),
         rows
       ) +
       '\n'
   )
 }
 
-// Adding and removing agents is for the human at the keyboard.
+// Adding and removing harnesses is for the human at the keyboard.
 function requireHuman(): void {
   if (isAgentCaller()) {
-    console.error(pc.red('✗') + ' Only a person can add or remove agents. Ask the user to run it.')
+    console.error(
+      pc.red('✗') + ' Only a person can add or remove harnesses. Ask the user to run it.'
+    )
     process.exit(1)
   }
   if (process.stdin.isTTY && process.stdout.isTTY) return
@@ -89,18 +92,30 @@ function freeId(wanted: string): string {
       .toLowerCase()
       .replace(/[^a-z0-9._-]+/g, '-')
       .replace(/^[^a-z0-9]+/, '') || 'agent'
-  const taken = new Set(listAcpAgents().map(agent => agent.id))
+  const taken = new Set(listAcpHarnesses().map(config => config.id))
   let id = base
-  for (let n = 2; taken.has(id) || !isAcpAgentId(id); n++) id = `${base}-${n}`
+  for (let n = 2; taken.has(id) || !isAcpHarnessId(id); n++) id = `${base}-${n}`
   return id
 }
 
-async function addAgent(query?: string): Promise<void> {
+// Environment variables go to the secret store, not settings.json. Writing an
+// empty set also clears values left by an earlier harness with the same id.
+async function saveHarness(config: AcpHarnessConfig, env: Record<string, string> = {}) {
+  await setHarnessSecretEnv(config.id, env)
+  addAcpHarness(config)
+  if (Object.keys(env).length) {
+    const where =
+      (await secretBackend()) === 'keychain' ? 'the OS keychain' : "moi's secrets file (0600)"
+    p.log.step(`Environment variables saved in ${where}`)
+  }
+}
+
+async function addHarness(query?: string): Promise<void> {
   requireHuman()
   if (query) return addFromRegistry(query)
   const source = answer(
     await p.select({
-      message: 'Add an agent',
+      message: 'Add a harness',
       options: [
         { value: 'registry', label: 'Search ACP registry' },
         { value: 'custom', label: 'Custom command' }
@@ -152,7 +167,7 @@ async function addFromRegistry(query?: string): Promise<void> {
         ))
 
   await loginShellPath()
-  const existing = listAcpAgents().find(a => a.registry?.id === agent.id)
+  const existing = listAcpHarnesses().find(config => config.registry?.id === agent.id)
   if (existing && findCommand(existing.command)) {
     p.outro(`${agent.name} is already added`)
     return
@@ -180,7 +195,7 @@ async function addFromRegistry(query?: string): Promise<void> {
 
   const spin = p.spinner()
   spin.start(`Installing ${agent.name}`)
-  let launch: Pick<AcpAgentEntry, 'command' | 'args' | 'env'>
+  let launch: Pick<AcpHarnessConfig, 'command' | 'args' | 'env'>
   try {
     launch = await installRegistryAgent(agent, install)
     spin.stop(`Installed ${agent.name}`)
@@ -191,11 +206,11 @@ async function addFromRegistry(query?: string): Promise<void> {
   }
   const registry = { id: agent.id, version: agent.version }
   if (existing) {
-    // Same id, so workspaces on this agent keep working.
-    updateAcpAgent(existing.id, { ...launch, registry })
+    // Same id, so workspaces on this harness keep working.
+    updateAcpHarness(existing.id, { ...launch, registry })
     return p.outro(pc.green('✓') + ` Reinstalled ${agent.name}`)
   }
-  addAcpAgent({
+  await saveHarness({
     id: freeId(agent.id),
     name: agent.name,
     ...launch,
@@ -263,92 +278,90 @@ async function addCustom(): Promise<void> {
       env[line.slice(0, eq)] = line.slice(eq + 1)
     }
   }
-  addAcpAgent({
-    id: freeId(name),
-    name,
-    command,
-    args,
-    ...(Object.keys(env).length && { env })
-  })
+  await saveHarness({ id: freeId(name), name, command, args }, env)
   p.outro(pc.green('✓') + ` Added ${name}`)
 }
 
-async function removeAgent(): Promise<void> {
+async function removeHarness(): Promise<void> {
   requireHuman()
-  const agents = listAcpAgents()
-  if (!agents.length) {
-    p.log.info('No agents to remove. Built-in agents cannot be removed.')
+  const configs = listAcpHarnesses()
+  if (!configs.length) {
+    p.log.info('No harnesses to remove. Built-in harnesses cannot be removed.')
     return
   }
   const workspaces = await listWorkspaces()
-  const usedBy = (agent: AcpAgentEntry) =>
-    workspaces.filter(ws => ws.harness === acpHarness(agent.id))
-  const agent = answer(
+  const usedBy = (config: AcpHarnessConfig) =>
+    workspaces.filter(ws => ws.harness === acpHarness(config.id))
+  const config = answer(
     await p.select({
-      message: 'Which agent would you like to remove?',
-      options: agents.map(a => {
-        const n = usedBy(a).length
-        return { value: a, label: a.name, hint: `${n} workspace${n === 1 ? '' : 's'}` }
+      message: 'Which harness would you like to remove?',
+      options: configs.map(c => {
+        const n = usedBy(c).length
+        return { value: c, label: c.name, hint: `${n} workspace${n === 1 ? '' : 's'}` }
       })
     })
   )
-  const affected = usedBy(agent)
+  const affected = usedBy(config)
   if (affected.length) {
     p.note(
       affected.map(ws => `${ws.name ?? basename(ws.path)}  ${pc.dim(tildify(ws.path))}`).join('\n'),
-      'These workspaces will need another agent'
+      'These workspaces will need another harness'
     )
   }
-  if (!answer(await p.confirm({ message: `Remove ${agent.name}?`, initialValue: false }))) {
+  if (!answer(await p.confirm({ message: `Remove ${config.name}?`, initialValue: false }))) {
     return p.outro('Nothing removed')
   }
-  removeAcpAgent(agent.id)
+  removeAcpHarness(config.id)
+  await setHarnessSecretEnv(config.id, {})
   // Downloaded files go too, unless another entry still runs them.
-  const registryId = agent.registry?.id
+  const registryId = config.registry?.id
   const dir = registryId && registryAgentDir(registryId)
-  if (dir && !listAcpAgents().some(a => a.registry?.id === registryId)) {
+  if (dir && !listAcpHarnesses().some(c => c.registry?.id === registryId)) {
     await rm(dir, { recursive: true, force: true })
   }
-  p.outro(pc.green('✓') + ` Removed ${agent.name}`)
+  p.outro(pc.green('✓') + ` Removed ${config.name}`)
 }
 
 const subCommands = {
   list: defineCommand({
-    meta: { name: 'list', description: 'Print the agents and exit' },
-    run: printAgents
+    meta: { name: 'list', description: 'Print the harnesses and exit' },
+    run: printHarnesses
   }),
   add: defineCommand({
-    meta: { name: 'add', description: 'Add an agent from the ACP registry or a custom command' },
+    meta: {
+      name: 'add',
+      description: 'Add a harness from the ACP registry or a custom command'
+    },
     args: {
       agent: { type: 'positional', required: false, description: 'ACP registry agent to add' }
     },
-    run: ({ args }) => addAgent(args.agent)
+    run: ({ args }) => addHarness(args.agent)
   }),
   remove: defineCommand({
-    meta: { name: 'remove', description: 'Remove an agent' },
-    run: removeAgent
+    meta: { name: 'remove', description: 'Remove a harness' },
+    run: removeHarness
   })
 }
 
-export const agents = defineCommand({
-  meta: { name: 'agents', description: 'Manage the agents workspaces run on' },
+export const harnesses = defineCommand({
+  meta: { name: 'harnesses', description: 'Manage the harnesses workspaces run on' },
   subCommands,
   async run({ rawArgs }) {
     // citty runs this after a subcommand too.
     if (rawArgs[0] && rawArgs[0] in subCommands) return
-    await printAgents()
+    await printHarnesses()
     requireHuman()
     const action = answer(
       await p.select({
         message: 'What would you like to do?',
         options: [
-          { value: 'add', label: 'Add an agent' },
-          { value: 'remove', label: 'Remove an agent' },
+          { value: 'add', label: 'Add a harness' },
+          { value: 'remove', label: 'Remove a harness' },
           { value: 'exit', label: 'Exit' }
         ]
       })
     )
-    if (action === 'add') await addAgent()
-    else if (action === 'remove') await removeAgent()
+    if (action === 'add') await addHarness()
+    else if (action === 'remove') await removeHarness()
   }
 })

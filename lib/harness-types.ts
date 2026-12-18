@@ -29,12 +29,12 @@ export function acpHarness(agentId: string): AcpHarnessType {
   return `acp:${agentId}`
 }
 
-// The agent id of an ACP harness (`acp:towa` → `towa`).
-export function acpAgentId(harness: AcpHarnessType): string {
+// The id of an ACP harness in the harness list (`acp:towa` → `towa`).
+export function acpHarnessId(harness: AcpHarnessType): string {
   return harness.slice(4)
 }
 
-// Built-in harnesses in their fixed order, then ACP agents by id.
+// Built-in harnesses in their fixed order, then ACP harnesses by id.
 export function orderHarnesses(harnesses: Iterable<HarnessType>): HarnessType[] {
   const unique = new Set(harnesses)
   const acp = [...unique].filter(isAcpHarness).sort()

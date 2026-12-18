@@ -10,7 +10,7 @@ import { withSkillLock } from './lock'
 
 const SKILL_NAME = 'moi-workspace'
 
-// ACP agents from the agent list read `.agents/skills` like Codex.
+// User-configured ACP harnesses read `.agents/skills` like Codex.
 export function usesSharedWorkspaceSkill(harness?: HarnessType): boolean {
   return (
     harness === undefined ||

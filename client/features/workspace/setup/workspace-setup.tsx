@@ -1,5 +1,5 @@
 import {
-  useAcpAgentInfo,
+  useAcpHarnessInfo,
   useHarnessStatus,
   useRetryHarnessStatus
 } from '@/client/features/harness/api'
@@ -33,7 +33,7 @@ export function useWorkspaceSetup(
     data?.hasAuthOverrides || data?.isFolderMissing ? undefined : data?.harness
   )
   const retry = useRetryHarnessStatus()
-  const agentOf = useAcpAgentInfo([data?.harness])
+  const acpInfo = useAcpHarnessInfo([data?.harness])
   const readiness = status.isEnabled ? status : workspace
   const isFetching = readiness.isFetching || workspace.isFetching || retry.isPending
   const refetch = workspace.isError ? workspace.refetch : readiness.refetch
@@ -82,7 +82,7 @@ export function useWorkspaceSetup(
     return (
       <HarnessUnavailableState
         harness={harness}
-        agent={agentOf(harness)}
+        acp={acpInfo(harness)}
         availability={availability}
         retrying={isFetching}
         onRetry={retryStatus}

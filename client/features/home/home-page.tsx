@@ -2,17 +2,16 @@ import { WorkspaceSuggestions } from './workspace-suggestions'
 import { WorkspaceInvitations } from './workspace-invitations'
 import { WorkspaceTrash } from './workspace-trash'
 import { workspaceDisplayName } from '@/client/features/workspace/workspace-presentation'
-import type { WorkspaceEntry } from '@/lib/types'
 
 import { IconEggCracked, IconLoader2, IconPlus } from '@tabler/icons-react'
 import { Link } from 'wouter'
 
-import { useWorkspaces } from './api'
+import { type WorkspaceListItem, useWorkspaces } from './api'
 import { CreateWorkspaceDialog } from '@/client/features/workspace/add/create-workspace-dialog'
 import { HomeLogo } from './home-logo'
 import { useAppConfig } from '@/client/api/app-config'
 import { AgentBlobatar } from '@/client/components/shared/agent-blobatar'
-import { WorkspaceHarnessIcon } from '@/client/features/workspace/workspace-harness-icon'
+import { WorkspaceIcon } from '@/client/components/shared/workspace-icon'
 import { Button } from '@/client/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/client/components/ui/tooltip'
 import { hasRunningWorkspaceActivity, useLive } from '@/client/features/chat/chat-store'
@@ -97,7 +96,7 @@ export function HomePage() {
 }
 
 type WorkspaceCardProps = {
-  workspace: WorkspaceEntry
+  workspace: WorkspaceListItem
 }
 
 function WorkspaceCard({ workspace }: WorkspaceCardProps) {
@@ -153,9 +152,9 @@ function WorkspaceCard({ workspace }: WorkspaceCardProps) {
           className="flex min-w-0 items-center gap-1.5 font-sans"
           style={getWorkspaceThemeStyle(theme)}
         >
-          <WorkspaceHarnessIcon
+          <WorkspaceIcon
             icon={workspace.icon}
-            harness={workspace.harness}
+            fallbackIcon={workspace.fallbackIcon}
             workspaceTheme={theme}
             className="size-4 shrink-0 rounded-xs"
           />

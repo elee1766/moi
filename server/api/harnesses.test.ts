@@ -36,7 +36,7 @@ beforeEach(async () => {
   })
   dir = await mkdtemp(join(tmpdir(), 'moi-harness-auth-'))
   setRegistryPath(join(dir, 'registry.json'))
-  // Keep the user's own ACP agent list out of the status response.
+  // Keep the user's own ACP harness list out of the status response.
   setAppSettingsDir(dir)
   harnessStore.invalidate('codex')
   codexHarness.authStatus = async () => ({ status: 'login-required', reason: 'Signed out' })

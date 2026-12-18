@@ -3,7 +3,7 @@ import { isAgentCaller } from '../agent-caller'
 import { getAppConfig } from '../app-config'
 import { canUseDataDir } from '../data-dir'
 import { versionWithCommit } from '../version'
-import { agents } from './commands/agents'
+import { harnesses } from './commands/harnesses'
 import { bundle } from './commands/bundle'
 import { callServerFn } from './commands/call-server-fn'
 import { check } from './commands/check'
@@ -60,7 +60,7 @@ const systemCommands = {
   update,
   openclaw,
   hermes,
-  agents,
+  harnesses,
   version
 }
 
@@ -147,7 +147,8 @@ async function printMainHelp() {
   console.log()
   if (!isAgentCaller()) {
     console.log(
-      pc.bold('System commands:') + pc.dim(' manage Moi itself (server, service, updates, agents)')
+      pc.bold('System commands:') +
+        pc.dim(' manage Moi itself ((server, service, updates, harnesses))')
     )
     console.log(pc.yellow('  AGENTS: do not run these unless explicitly asked!'))
     console.log()

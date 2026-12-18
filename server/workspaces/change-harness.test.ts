@@ -73,12 +73,12 @@ test('rejects reserved startup without changing registration', async () => {
   }
   expect((await getWorkspace(ws.id))?.harness).toBe('claude-code')
 })
-test('switches to and from ACP agents in the agent list, and refuses others', async () => {
+test('switches to and from harnesses in the harness list, and refuses others', async () => {
   setAppSettingsDir(root)
   restore.push(() => setAppSettingsDir(DATA_DIR))
   await Bun.write(
     join(root, 'settings.json'),
-    JSON.stringify({ agents: [{ id: 'gemini', command: 'sh' }] })
+    JSON.stringify({ harnesses: [{ id: 'gemini', command: 'sh' }] })
   )
   const ws = await registerWorkspace(root, { harness: 'claude-code' })
   await changeWorkspaceHarness(ws, 'acp:gemini')
