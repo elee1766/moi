@@ -1,11 +1,12 @@
 // Session list, model catalog and home-card preview over ACP. Provider-agnostic.
 import type { Model, SessionSummary } from '@/lib/types'
 
-import { type AcpProviderConfig, type AcpSpawnContext } from './session'
+import { type AcpProviderConfig, type AcpSpawnContext, acpClient } from './session'
 import { acpSessionToSessionInfo } from './adapter'
 import { archivedAcpSessions } from './archived'
-import { getAcpClient, peekAcpClient } from './client'
+import { peekAcpClient } from './client'
 import { clearAcpModelCache, peekAcpModelState, storeAcpModelState } from './model-state'
+import type { AcpScope } from './scope'
 import {
   type ListSessionsResponse,
   type AcpModelState,
@@ -17,6 +18,10 @@ import { debug } from '../../debug'
 
 const PAGE_LIMIT = 5
 
+function scopeOf(config: AcpProviderConfig, ctx: AcpSpawnContext): AcpScope {
+  return { harness: config.id, workspacePath: ctx.workspacePath }
+}
+
 // Sessions whose recorded cwd is this workspace, newest first. `cwd` filtering
 // and cursor pagination are both server-side in ACP.
 export async function listAcpSessions(
@@ -24,10 +29,10 @@ export async function listAcpSessions(
   ctx: AcpSpawnContext
 ): Promise<SessionSummary[]> {
   try {
-    const client = await getAcpClient(await config.spawn(ctx))
+    const client = await acpClient(config, ctx)
     // Archiving is moi-side (see ./archived.ts) — the backend still lists the
     // chat, so it is filtered here rather than by the agent.
-    const archived = await archivedAcpSessions(ctx.workspacePath)
+    const archived = await archivedAcpSessions(scopeOf(config, ctx))
     const out: SessionSummary[] = []
     let cursor: string | undefined
     for (let page = 0; page < PAGE_LIMIT; page++) {
@@ -58,11 +63,11 @@ export async function acpWorkspacePreview(
   ctx: AcpSpawnContext,
   includeFirstUserMessage: boolean
 ): Promise<WorkspaceActivityPreview> {
-  const client = await peekAcpClient(ctx.workspacePath)
+  const client = await peekAcpClient(scopeOf(config, ctx))
   if (!client) return {}
   try {
     const res: ListSessionsResponse = await client.rpc('session/list', { cwd: ctx.workspacePath })
-    const archived = await archivedAcpSessions(ctx.workspacePath)
+    const archived = await archivedAcpSessions(scopeOf(config, ctx))
     const rows = (res.sessions ?? []).filter(s => s.sessionId && !archived.has(s.sessionId))
     if (rows.length === 0) return {}
     const newest = rows.reduce((a, b) =>
@@ -92,7 +97,7 @@ async function discoverAcpModelState(
   config: AcpProviderConfig,
   ctx: AcpSpawnContext
 ): Promise<AcpModelState | undefined> {
-  const client = await getAcpClient(await config.spawn(ctx))
+  const client = await acpClient(config, ctx)
   const created = await client.rpc<AcpNewSessionResult>('session/new', {
     cwd: ctx.workspacePath,
     mcpServers: []
@@ -107,13 +112,14 @@ export async function listAcpModels(
   // Read the fingerprint before the RPC so a change racing the discovery
   // invalidates the next lookup instead of hiding behind a fresher stamp.
   const fingerprint = await config.modelStateFingerprint?.(ctx)
-  let state = peekAcpModelState(ctx.workspacePath, fingerprint)
+  const scope = scopeOf(config, ctx)
+  let state = peekAcpModelState(scope, fingerprint)
   if (!state) {
     state = discoverAcpModelState(config, ctx).catch(err => {
-      clearAcpModelCache(ctx.workspacePath)
+      clearAcpModelCache(scope)
       throw err
     })
-    storeAcpModelState(ctx.workspacePath, state, fingerprint)
+    storeAcpModelState(scope, state, fingerprint)
   }
   const mapModels =
     config.mapModels ??

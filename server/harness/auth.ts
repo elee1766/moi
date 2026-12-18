@@ -11,8 +11,12 @@ import type { HarnessWorkspace, HarnessLoginAttempt } from './types'
 // Readiness can target a harness account or an individual workspace.
 type HarnessTarget = HarnessType | HarnessWorkspace
 
+// A workspace's answer is per harness too, so one harness's cached readiness
+// never stands in for another's.
 function entryKey(context: HarnessTarget): string {
-  return typeof context === 'string' ? `default:${context}` : `workspace:${context.id}`
+  return typeof context === 'string'
+    ? `default:${context}`
+    : `workspace:${context.id}\0${context.harness ?? 'claude-code'}`
 }
 
 export type HarnessStoreOptions = {
@@ -244,7 +248,18 @@ export function createHarnessStore(options: HarnessStoreOptions) {
   // change swaps credentials).
   function invalidate(context: HarnessTarget) {
     const entry = entries.get(entryKey(context))
-    if (!entry) return
+    if (entry) clearEntry(entry)
+  }
+
+  // Every cached answer for a harness whose setup changed (a user-configured
+  // harness reinstalled, edited or removed).
+  function invalidateHarness(harness: HarnessType) {
+    for (const [key, entry] of entries) {
+      if (key === entryKey(harness) || key.endsWith(`\0${harness}`)) clearEntry(entry)
+    }
+  }
+
+  function clearEntry(entry: HarnessEntry) {
     entry.cached = undefined
     if (entry.login) stopLogin(entry.login)
     entry.login = undefined
@@ -286,6 +301,7 @@ export function createHarnessStore(options: HarnessStoreOptions) {
     startLogin,
     submitCode,
     invalidate,
+    invalidateHarness,
     shutdown
   }
 }

@@ -9,7 +9,7 @@ import { acpHarnessId, acpHarness, isAcpHarness } from '@/lib/harness-types'
 import type { AcpHarnessType, BuiltinHarnessType, HarnessType, WorkspaceEntry } from '@/lib/types'
 
 import { type AcpHarnessConfig, findAcpHarness, listAcpHarnesses } from './acp/harnesses'
-import { configuredAcpHarness, removedAcpHarness } from './acp/harness'
+import { configuredAcpHarness, removedAcpHarness, retireAcpHarness } from './acp/harness'
 import { claudeCodeHarness } from './claude-code'
 import { codexHarness } from './codex'
 import { hermesHarness } from './hermes'
@@ -26,7 +26,9 @@ const builtins = {
 } satisfies Record<BuiltinHarnessType, Harness>
 
 // Keyed by the entry's content: an edited entry gets a new harness, so its
-// command applies to the next spawn, and other settings changes keep it.
+// command applies to the next spawn, and other settings changes keep it. The
+// old one is retired: its processes restart once idle, its cached models and
+// availability go.
 const acpHarnesses = new Map<AcpHarnessType, { key: string; harness: Harness }>()
 
 function harnessForConfig(config: AcpHarnessConfig): Harness {
@@ -34,9 +36,16 @@ function harnessForConfig(config: AcpHarnessConfig): Harness {
   const key = JSON.stringify(config)
   const cached = acpHarnesses.get(harness)
   if (cached?.key === key) return cached.harness
+  if (cached) retireAcpHarness(harness)
   const built = configuredAcpHarness(harness, config)
   acpHarnesses.set(harness, { key, harness: built })
   return built
+}
+
+// The entry left the list: running turns finish, then its processes stop.
+function forgetRemoved(harness: AcpHarnessType): void {
+  if (!acpHarnesses.delete(harness)) return
+  retireAcpHarness(harness)
 }
 
 // An untyped registry entry is a Claude Code workspace (pre-typing legacy).
@@ -45,7 +54,7 @@ export function harnessFor(ws: Pick<WorkspaceEntry, 'harness'> | HarnessType | u
   if (isAcpHarness(harness)) {
     const config = findAcpHarness(acpHarnessId(harness))
     if (config) return harnessForConfig(config)
-    acpHarnesses.delete(harness)
+    forgetRemoved(harness)
     return removedAcpHarness(harness)
   }
   return (harness && harness in builtins && builtins[harness]) || claudeCodeHarness
@@ -54,7 +63,7 @@ export function harnessFor(ws: Pick<WorkspaceEntry, 'harness'> | HarnessType | u
 export function allHarnesses(): Harness[] {
   const configs = listAcpHarnesses()
   for (const harness of acpHarnesses.keys()) {
-    if (!configs.some(config => acpHarness(config.id) === harness)) acpHarnesses.delete(harness)
+    if (!configs.some(config => acpHarness(config.id) === harness)) forgetRemoved(harness)
   }
   return [...Object.values(builtins), ...configs.map(harnessForConfig)]
 }

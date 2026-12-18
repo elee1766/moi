@@ -120,6 +120,13 @@ harness are built on it:
   the entry's own `env`. An entry can set `"auth"` to an ACP auth method id,
   sent with `authenticate` after `initialize`.
 
+  Several ACP harnesses can drive one workspace over time, so every piece of
+  ACP state (processes, live sessions, model catalogs, archived chats, run
+  durations) is keyed by harness and workspace (`acp/scope.ts`). A process is
+  reused only for the spawn spec it started from; a reinstalled, edited or
+  removed harness restarts or stops once its running turns end, and stopping
+  a turn goes to the turn's own process.
+
 - **Agents with protocol quirks** get a provider folder that builds a harness
   with `createAcpHarness` and overrides only what differs. `hermes/` is one: it
   implements a pre-1.0 revision (`session/set_model` and the `models` field,
@@ -129,7 +136,8 @@ harness are built on it:
 ```
 acp/                  provider-agnostic protocol
   wire.ts             ACP message types (re-exported from the official SDK)
-  client.ts           spawn + stdio JSON-RPC framing, one process per workspace
+  client.ts           spawn + stdio JSON-RPC framing, one process per harness and workspace
+  scope.ts            the (harness, workspace) key every piece of ACP state uses
   adapter.ts          session/update → Turn/ToolCall (+ chunk accumulation)
   session.ts          per-session state machine, driven by AcpProviderConfig
   discovery.ts        session/list, model catalog, home-card preview

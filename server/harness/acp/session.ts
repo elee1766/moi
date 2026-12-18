@@ -1,10 +1,12 @@
 import type { MessageAttachment } from '@/lib/types'
-// Per-(workspaceId, sessionId) live ACP session adapter.
+// Per-(harness, workspaceId, sessionId) live ACP session adapter.
 //
-// One agent process per workspace (see ./client.ts) serves every session in
-// it; this module owns the per-session state: the durable in-memory view, turn
-// accounting for the processing spinner, and the mapping of `session/update`
-// notifications onto moi's `StreamEvent`s.
+// One agent process per harness and workspace (see ./client.ts) serves every
+// session of that harness in it; this module owns the per-session state: the
+// durable in-memory view, turn accounting for the processing spinner, and the
+// mapping of `session/update` notifications onto moi's `StreamEvent`s. Each
+// record keeps the process it lives on, so a turn is stopped and continued
+// there, never through a newly spawned one.
 //
 // Provider-agnostic — `AcpProviderConfig` supplies the spawn spec and the few
 // per-backend knobs (no-prompt mode id, MCP servers). Backend quirks that are
@@ -36,9 +38,18 @@ import {
   replayedUserParts,
   toolTurnId
 } from './adapter'
-import { type AcpClient, type AcpSpawnSpec, getAcpClient, killAcpWorkspace } from './client'
+import {
+  type AcpClient,
+  type AcpSpawnSpec,
+  acpWorkspacesWithClient,
+  getAcpClient,
+  killAcpWorkspace,
+  peekAcpClient,
+  specFingerprint
+} from './client'
 import { cacheAcpModelState } from './model-state'
 import { appendRunDuration, runDurations } from './run-durations'
+import { type AcpScope, scopeKey } from './scope'
 import {
   type AcpModelState,
   type AcpNewSessionResult,
@@ -89,10 +100,13 @@ export type AcpProviderConfig = {
 type QueuedSend = { blocks: AcpPromptBlock[]; turnId: string }
 
 type SessionRecord = {
+  harness: HarnessType
   workspaceId: string
   workspacePath: string
   agentId?: string
   sessionId: string
+  // The process this session lives on.
+  client: AcpClient
   view: ViewState
   processing: boolean
   // Live token streaming opt-in from the latest chat frame. ACP always
@@ -129,23 +143,28 @@ type SessionRecord = {
   unsubscribe?: () => void
 }
 
-const sessions = new Map<string, SessionRecord>() // key: `${workspaceId}:${sessionId}`
-const aliases = new Map<string, string>() // `${workspaceId}:${tempId}` -> real id
-// Workspaces whose env changed during a turn, restarted when their last turn ends.
+const sessions = new Map<string, SessionRecord>() // key: recKey
+const aliases = new Map<string, string>() // recKey of a temp id -> real id
+// Scopes (scopeKey) to restart once their last turn ends: their env or spawn
+// spec changed during a turn, or the harness was removed.
 const restartWhenIdle = new Set<string>()
 
-function recKey(workspaceId: string, sessionId: string): string {
-  return `${workspaceId}:${sessionId}`
+function recKey(harness: HarnessType, workspaceId: string, sessionId: string): string {
+  return `${harness}\0${workspaceId}\0${sessionId}`
 }
 
-function liveKey(workspaceId: string, sessionId: string): string {
-  const direct = recKey(workspaceId, sessionId)
+function liveKey(harness: HarnessType, workspaceId: string, sessionId: string): string {
+  const direct = recKey(harness, workspaceId, sessionId)
   if (sessions.has(direct)) return direct
   const real = aliases.get(direct)
-  return real ? recKey(workspaceId, real) : direct
+  return real ? recKey(harness, workspaceId, real) : direct
 }
 
-export function getAcpActiveSessions(): {
+function scopeOf(rec: SessionRecord): AcpScope {
+  return { harness: rec.harness, workspacePath: rec.workspacePath }
+}
+
+export function getAcpActiveSessions(harness: HarnessType): {
   workspaceId: string
   sessionId: string
   activity: SessionActivity
@@ -155,7 +174,7 @@ export function getAcpActiveSessions(): {
     // ACP approvals are designed out (no-prompt mode + transport auto-approve
     // in client.ts), so `requires-action` never occurs. If that policy is
     // relaxed, `session/request_permission` is the signal to map to it.
-    if (s.processing) {
+    if (s.harness === harness && s.processing) {
       out.push({ workspaceId: s.workspaceId, sessionId: s.sessionId, activity: 'running' })
     }
   }
@@ -355,7 +374,7 @@ function handleNotification(
     // next message re-resumes against a fresh process.
     setProcessing(rec, false)
     rec.unsubscribe?.()
-    sessions.delete(recKey(rec.workspaceId, rec.sessionId))
+    sessions.delete(recKey(rec.harness, rec.workspaceId, rec.sessionId))
     return
   }
   if (method !== 'session/update') return
@@ -386,10 +405,12 @@ function createRecord(input: {
   modelConfigId?: string
 }): SessionRecord {
   const rec: SessionRecord = {
+    harness: input.config.id,
     workspaceId: input.workspaceId,
     workspacePath: input.workspacePath,
     agentId: input.agentId,
     sessionId: input.sessionId,
+    client: input.client,
     view: emptyViewState(),
     processing: false,
     stream: false,
@@ -406,7 +427,7 @@ function createRecord(input: {
   rec.unsubscribe = input.client.onNotification((method, params) =>
     handleNotification(rec, input.config, method, params)
   )
-  sessions.set(recKey(rec.workspaceId, rec.sessionId), rec)
+  sessions.set(recKey(rec.harness, rec.workspaceId, rec.sessionId), rec)
   return rec
 }
 
@@ -426,9 +447,9 @@ async function resumeSession(
   config: AcpProviderConfig,
   input: AcpSpawnContext & { sessionId: string }
 ): Promise<SessionRecord> {
-  const existing = sessions.get(liveKey(input.workspaceId, input.sessionId))
+  const existing = sessions.get(liveKey(config.id, input.workspaceId, input.sessionId))
   if (existing) return existing
-  const client = await getAcpClient(await config.spawn(input))
+  const client = await acpClient(config, input)
   const rec = createRecord({ ...input, client, config })
   // `session/load` replays the whole transcript as session/update
   // notifications on this connection — they flow through the same handler,
@@ -451,7 +472,7 @@ async function resumeSession(
     // send skip `session/load` and prompt a session this process never
     // resumed. Drop it so the next send retries the replay.
     rec.unsubscribe?.()
-    sessions.delete(recKey(rec.workspaceId, rec.sessionId))
+    sessions.delete(recKey(rec.harness, rec.workspaceId, rec.sessionId))
     throw err
   } finally {
     flushAssistant(rec)
@@ -471,7 +492,7 @@ async function resumeSession(
 // or a replayed user turn that folded to nothing, would misalign every later
 // run — and a missing label beats a wrong one.
 async function attachReplayDurations(rec: SessionRecord): Promise<void> {
-  const durations = await runDurations(rec.workspacePath, rec.sessionId)
+  const durations = await runDurations(scopeOf(rec), rec.sessionId)
   if (durations.length === 0) return
   const runEnds: number[] = []
   let openRun = false
@@ -528,14 +549,7 @@ async function startPrompt(
   const startedAt = Date.now()
   let turn: Promise<PromptResponse>
   try {
-    const client = await getAcpClient(
-      await config.spawn({
-        workspaceId: rec.workspaceId,
-        workspacePath: rec.workspacePath,
-        agentId: rec.agentId
-      })
-    )
-    turn = client.rpc<PromptResponse>('session/prompt', {
+    turn = rec.client.rpc<PromptResponse>('session/prompt', {
       sessionId: rec.sessionId,
       prompt: blocks
     })
@@ -579,13 +593,13 @@ function endPrompt(
       refreshAvailability(rec, config.id)
     }
   } finally {
-    void appendRunDuration(rec.workspacePath, rec.sessionId, Date.now() - startedAt)
+    void appendRunDuration(scopeOf(rec), rec.sessionId, Date.now() - startedAt)
     const next = rec.queue.shift()
     if (next) {
       void startPrompt(config, rec, next.blocks).catch(() => {})
     } else {
       setProcessing(rec, false)
-      if (restartWhenIdle.has(rec.workspacePath)) restartAcpWorkspaceWhenIdle(rec.workspacePath)
+      if (restartWhenIdle.has(scopeKey(scopeOf(rec)))) restartAcpWorkspaceWhenIdle(scopeOf(rec))
     }
   }
 }
@@ -606,7 +620,16 @@ export async function sendAcpMessage(
     context?: MoiContext
   }
 ): Promise<void> {
-  const images = config.supportsImages ?? (await agentTakesImages(config, input))
+  // Getting the process first also replaces one started from an older spawn
+  // spec before this send uses it. Starting it fails again inside the send,
+  // where the error reaches the chat, so a failure here only picks the image
+  // default.
+  const running = await acpClient(config, input).catch(() => null)
+  const images =
+    config.supportsImages ??
+    (running
+      ? running.initializeResult?.agentCapabilities?.promptCapabilities?.image === true
+      : true)
   if (!images) {
     await materializeAttachmentPaths(input.workspaceId, input.attachments)
   }
@@ -634,7 +657,7 @@ export async function sendAcpMessage(
   let rec: SessionRecord
   try {
     if (input.isNew) {
-      const client = await getAcpClient(await config.spawn(input))
+      const client = await acpClient(config, input)
       const fingerprint = await config.modelStateFingerprint?.(input)
       const created = await client.rpc<AcpNewSessionResult>('session/new', {
         cwd: input.workspacePath,
@@ -643,11 +666,15 @@ export async function sendAcpMessage(
       // A real session start carries the same model state the picker would
       // otherwise open a throwaway session for — keep the cache current.
       const modelState = acpModelState(created)
-      cacheAcpModelState(input.workspacePath, modelState, fingerprint)
+      cacheAcpModelState(
+        { harness: config.id, workspacePath: input.workspacePath },
+        modelState,
+        fingerprint
+      )
       const realId = created.sessionId
       const model = input.model ?? modelState?.currentModelId
       if (realId !== input.sessionId) {
-        aliases.set(recKey(input.workspaceId, input.sessionId), realId)
+        aliases.set(recKey(config.id, input.workspaceId, input.sessionId), realId)
         await renameSessionReferences(
           { id: input.workspaceId, path: input.workspacePath },
           input.sessionId,
@@ -677,8 +704,7 @@ export async function sendAcpMessage(
     } else {
       rec = await resumeSession(config, input)
       if (input.model && input.model !== rec.model) {
-        const client = await getAcpClient(await config.spawn(input))
-        await setSessionModel(config, rec, client, input.model)
+        await setSessionModel(config, rec, rec.client, input.model)
       }
     }
   } catch (err) {
@@ -725,17 +751,6 @@ export async function sendAcpMessage(
   await startPrompt(config, rec, blocks)
 }
 
-// Starting the agent fails again inside the send, where the error reaches the
-// chat, so a failure here only picks the image default.
-async function agentTakesImages(config: AcpProviderConfig, ctx: AcpSpawnContext): Promise<boolean> {
-  try {
-    const client = await getAcpClient(await config.spawn(ctx))
-    return client.initializeResult?.agentCapabilities?.promptCapabilities?.image === true
-  } catch {
-    return true
-  }
-}
-
 // Model switches rebuild the agent on some backends; providers that need a
 // post-switch fixup (e.g. re-registering MCP servers) do it in their own
 // folder by wrapping this.
@@ -768,23 +783,17 @@ export async function interruptAcpRun(
   config: AcpProviderConfig,
   input: { workspaceId: string; sessionId: string }
 ): Promise<void> {
-  const rec = sessions.get(liveKey(input.workspaceId, input.sessionId))
+  const rec = sessions.get(liveKey(config.id, input.workspaceId, input.sessionId))
   if (!rec) return
   // Drop anything queued behind the running turn — an interrupt means "stop",
   // not "skip to the next message".
   rec.queue.length = 0
   try {
-    const client = await getAcpClient(
-      await config.spawn({
-        workspaceId: rec.workspaceId,
-        workspacePath: rec.workspacePath,
-        agentId: rec.agentId
-      })
-    )
     // `session/cancel` is a notification: the in-flight `session/prompt`
     // resolves with stopReason "cancelled", which is where the stop is
-    // broadcast from (endPrompt).
-    client.notify('session/cancel', { sessionId: rec.sessionId })
+    // broadcast from (endPrompt). Sent to the session's own process, so a
+    // harness removed or changed mid-turn can still be stopped.
+    rec.client.notify('session/cancel', { sessionId: rec.sessionId })
   } catch (err) {
     broadcast(rec.workspaceId, {
       kind: 'error',
@@ -804,8 +813,12 @@ export function viewAsEvents(rec: SessionRecord): StreamEvent[] {
 
 // Read-side hook for the REST events endpoint: return the live view when we
 // hold one so REST + WS stay in agreement.
-export function getLiveAcpEvents(workspaceId: string, sessionId: string): StreamEvent[] | null {
-  const rec = sessions.get(liveKey(workspaceId, sessionId))
+export function getLiveAcpEvents(
+  harness: HarnessType,
+  workspaceId: string,
+  sessionId: string
+): StreamEvent[] | null {
+  const rec = sessions.get(liveKey(harness, workspaceId, sessionId))
   return rec ? viewAsEvents(rec) : null
 }
 
@@ -821,35 +834,64 @@ export async function ensureAcpSessionLive(
 
 // Drop one live session record — used when a chat is archived, so its view and
 // notification subscription go away instead of lingering for the process's life.
-export function forgetAcpSession(workspaceId: string, sessionId: string): void {
-  const key = liveKey(workspaceId, sessionId)
+export function forgetAcpSession(
+  harness: HarnessType,
+  workspaceId: string,
+  sessionId: string
+): void {
+  const key = liveKey(harness, workspaceId, sessionId)
   const rec = sessions.get(key)
   if (!rec) return
   rec.unsubscribe?.()
   sessions.delete(key)
 }
 
+// The harness's process for a workspace. One started from a different spawn
+// spec (reinstalled, edited entry, new secret) is replaced, once its running
+// turns end when it is busy; until then it keeps serving them.
+export async function acpClient(
+  config: AcpProviderConfig,
+  ctx: AcpSpawnContext
+): Promise<AcpClient> {
+  const spec = await config.spawn(ctx)
+  const scope = { harness: config.id, workspacePath: spec.workspacePath }
+  const running = await peekAcpClient(scope)
+  if (running && running.startedWith !== specFingerprint(spec)) restartAcpWorkspaceWhenIdle(scope)
+  return getAcpClient(config.id, spec)
+}
+
 // Env is frozen at spawn, so an env change needs a new process. Killing it
 // mid-turn would end that turn (an agent running `moi env set` kills itself),
-// so a busy workspace restarts once all its turns, including queued sends, end.
-export function restartAcpWorkspaceWhenIdle(workspacePath: string): void {
+// so a busy process restarts once all its turns, including queued sends, end.
+export function restartAcpWorkspaceWhenIdle(scope: AcpScope): void {
+  const key = scopeKey(scope)
   for (const rec of sessions.values()) {
-    if (rec.workspacePath === workspacePath && rec.processing) {
-      restartWhenIdle.add(workspacePath)
+    if (scopeKey(scopeOf(rec)) === key && rec.processing) {
+      restartWhenIdle.add(key)
       return
     }
   }
-  forgetAcpWorkspaceSessions(workspacePath)
-  killAcpWorkspace(workspacePath)
+  forgetAcpWorkspaceSessions(scope)
+  killAcpWorkspace(scope)
 }
 
-// Drop every in-memory session for a workspace (its process is going away).
-export function forgetAcpWorkspaceSessions(workspacePath: string): void {
-  restartWhenIdle.delete(workspacePath)
-  for (const [key, rec] of sessions) {
-    if (rec.workspacePath !== workspacePath) continue
+// Every workspace's process of a harness, for a harness that changed or was
+// removed.
+export function restartAcpHarnessWhenIdle(harness: HarnessType): void {
+  for (const workspacePath of acpWorkspacesWithClient(harness)) {
+    restartAcpWorkspaceWhenIdle({ harness, workspacePath })
+  }
+}
+
+// Drop every in-memory session of a harness in a workspace (its process is
+// going away).
+export function forgetAcpWorkspaceSessions(scope: AcpScope): void {
+  const key = scopeKey(scope)
+  restartWhenIdle.delete(key)
+  for (const [recordKey, rec] of sessions) {
+    if (scopeKey(scopeOf(rec)) !== key) continue
     rec.unsubscribe?.()
-    sessions.delete(key)
+    sessions.delete(recordKey)
   }
 }
 

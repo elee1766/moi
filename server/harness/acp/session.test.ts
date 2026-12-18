@@ -5,21 +5,30 @@ import { splitAttachments } from '@/lib/moi-attachments'
 // a thread fetch takes after a server restart (sessionEvents →
 // ensureAcpSessionLive → resumeSession) and the model state a chat start and
 // the picker share.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { appendMoiContext, renderMoiContext } from '@/lib/moi-context'
 
+import type { AcpHarnessType, HarnessType } from '@/lib/types'
+
+import { setAppSettingsDir } from '../../app-settings'
+import { DATA_DIR } from '../../data-dir'
+import { resetWorkspaceEnvForTest, setWorkspaceEnvStorePath } from '../../workspaces/env'
+import { allHarnesses, harnessFor } from '../registry'
 import { getAcpProcessInfo, killAllAcpClients } from './client'
 import { listAcpModels } from './discovery'
+import { addAcpHarness, removeAcpHarness } from './harnesses'
 import { clearAcpModelCache } from './model-state'
-import { appendRunDuration, setRunDurationsPath } from './run-durations'
+import { DEFAULT_RUN_DURATIONS_PATH, appendRunDuration, setRunDurationsPath } from './run-durations'
+import { DEFAULT_ARCHIVED_SESSIONS_PATH, setArchivedSessionsPath } from './archived'
 import {
   type AcpProviderConfig,
   ensureAcpSessionLive,
   forgetAllAcpSessions,
+  getAcpActiveSessions,
   interruptAcpRun,
   restartAcpWorkspaceWhenIdle,
   sendAcpMessage
@@ -86,37 +95,49 @@ type MockAgentOptions = {
   newSessions?: unknown[]
   holdPrompts?: boolean
   modelStateFingerprint?: AcpProviderConfig['modelStateFingerprint']
+  // A user-configured harness id instead of Hermes, and a workspace another
+  // mock agent already uses.
+  harness?: AcpHarnessType
+  workspace?: { id: string; path: string }
 }
 
 // One agent per test. Its temp dir doubles as the workspace path, and session
-// records key on (workspaceId, sessionId) in module state, so every call gets
-// fresh ids or the second test would reuse the first's record.
+// records key on (harness, workspaceId, sessionId) in module state, so every
+// call gets fresh ids or the second test would reuse the first's record.
 async function mockAgent(options: MockAgentOptions = {}) {
-  const dir = await mkdtemp(join(tmpdir(), 'acp-session-test-'))
-  const agentPath = join(dir, 'mock-acp-agent.js')
-  const methodLog = join(dir, 'methods.jsonl')
-  await Bun.write(agentPath, AGENT_SOURCE)
   seq++
+  const dir = options.workspace?.path ?? (await mkdtemp(join(tmpdir(), 'acp-session-test-')))
+  const agentPath = join(dir, 'mock-acp-agent.js')
+  const methodLog = join(dir, `methods-${seq}.jsonl`)
+  await Bun.write(agentPath, AGENT_SOURCE)
   const sessionId = `sess-test-${seq}`
+  const harness: HarnessType = options.harness ?? 'hermes'
+  // Changed by a test to stand for an edited harness entry or a removed one.
+  let extraEnv: Record<string, string> = {}
+  let spawnError: Error | undefined
   const config: AcpProviderConfig = {
-    id: 'hermes',
-    provider: 'hermes',
+    id: harness,
+    provider: harness === 'hermes' ? 'hermes' : 'acp',
     ...(options.modelStateFingerprint
       ? { modelStateFingerprint: options.modelStateFingerprint }
       : {}),
-    spawn: async () => ({
-      name: 'hermes',
-      command: process.execPath,
-      args: [agentPath],
-      workspacePath: dir,
-      env: {
-        MOCK_METHOD_LOG: methodLog,
-        MOCK_SESSION_ID: sessionId,
-        MOCK_UPDATES: JSON.stringify(options.updates ?? []),
-        MOCK_NEW_SESSIONS: JSON.stringify(options.newSessions ?? []),
-        ...(options.holdPrompts ? { MOCK_HOLD_PROMPTS: '1' } : {})
+    spawn: async () => {
+      if (spawnError) throw spawnError
+      return {
+        name: harness,
+        command: process.execPath,
+        args: [agentPath],
+        workspacePath: dir,
+        env: {
+          MOCK_METHOD_LOG: methodLog,
+          MOCK_SESSION_ID: sessionId,
+          MOCK_UPDATES: JSON.stringify(options.updates ?? []),
+          MOCK_NEW_SESSIONS: JSON.stringify(options.newSessions ?? []),
+          ...(options.holdPrompts ? { MOCK_HOLD_PROMPTS: '1' } : {}),
+          ...extraEnv
+        }
       }
-    })
+    }
   }
   // Every request the agent received, in order.
   const calls = async (): Promise<LoggedRpc[]> =>
@@ -128,7 +149,14 @@ async function mockAgent(options: MockAgentOptions = {}) {
     dir,
     config,
     sessionId,
-    ctx: { workspaceId: `ws-test-${seq}`, workspacePath: dir },
+    scope: { harness, workspacePath: dir },
+    ctx: { workspaceId: options.workspace?.id ?? `ws-test-${seq}`, workspacePath: dir },
+    setEnv: (env: Record<string, string>) => {
+      extraEnv = env
+    },
+    failSpawn: (err: Error) => {
+      spawnError = err
+    },
     // A send returns once the agent has the prompt, not when the turn ends, so
     // wait for the agent to log as many requests as a test expects.
     callsAfter: async (count: number): Promise<LoggedRpc[]> => {
@@ -145,13 +173,22 @@ async function mockAgent(options: MockAgentOptions = {}) {
 async function replayThroughMockAgent(updates: unknown[], seedDurations: number[] = []) {
   const agent = await mockAgent({ updates })
   setRunDurationsPath(join(agent.dir, 'run-durations.json'))
-  for (const ms of seedDurations) await appendRunDuration(agent.dir, agent.sessionId, ms)
+  for (const ms of seedDurations) await appendRunDuration(agent.scope, agent.sessionId, ms)
   return ensureAcpSessionLive(agent.config, { ...agent.ctx, sessionId: agent.sessionId })
 }
+
+// Every finished turn records its duration; keep those out of the real data dir.
+beforeAll(async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'acp-session-stores-'))
+  setRunDurationsPath(join(dir, 'run-durations.json'))
+  setArchivedSessionsPath(join(dir, 'archived.json'))
+})
 
 afterAll(() => {
   forgetAllAcpSessions()
   killAllAcpClients()
+  setRunDurationsPath(DEFAULT_RUN_DURATIONS_PATH)
+  setArchivedSessionsPath(DEFAULT_ARCHIVED_SESSIONS_PATH)
 })
 
 describe('ACP session replay', () => {
@@ -347,7 +384,7 @@ describe('ACP model state', () => {
 
     expect(await catalog(agent)).toEqual(['model-a'])
     expect(await catalog(agent)).toEqual(['model-a'])
-    clearAcpModelCache(agent.dir)
+    clearAcpModelCache(agent.scope)
     expect(await catalog(agent)).toEqual(['model-b'])
   })
 
@@ -491,13 +528,106 @@ test('an env change restarts a busy agent only after its turn ends', async () =>
   const session = { workspaceId: agent.ctx.workspaceId, sessionId: agent.sessionId }
   await sendAcpMessage(agent.config, { ...agent.ctx, ...session, isNew: false, content: 'set env' })
   await agent.callsAfter(3)
-  const running = async () => (await getAcpProcessInfo(agent.dir, null)).running
+  const running = async () => (await getAcpProcessInfo(agent.scope, null)).running
 
-  restartAcpWorkspaceWhenIdle(agent.dir)
+  restartAcpWorkspaceWhenIdle(agent.scope)
   await Bun.sleep(100)
   expect(await running()).toBe(true)
 
   await interruptAcpRun(agent.config, session)
   for (let tries = 0; tries < 100 && (await running()); tries++) await Bun.sleep(20)
   expect(await running()).toBe(false)
+})
+
+describe('ACP harness isolation', () => {
+  const catalog = async (agent: Awaited<ReturnType<typeof mockAgent>>) =>
+    (await listAcpModels(agent.config, agent.ctx)).map(m => m.value)
+  const pid = async (agent: Awaited<ReturnType<typeof mockAgent>>) =>
+    (await getAcpProcessInfo(agent.scope, null)).pid
+
+  // Two harnesses on one workspace, as after switching between them.
+  async function twoHarnesses(options: { holdPrompts?: boolean } = {}) {
+    const one = await mockAgent({
+      ...options,
+      harness: `acp:one-${seq}`,
+      newSessions: [newSession('one-model')]
+    })
+    const two = await mockAgent({
+      ...options,
+      harness: `acp:two-${seq}`,
+      newSessions: [newSession('two-model')],
+      workspace: { id: one.ctx.workspaceId, path: one.dir }
+    })
+    return { one, two }
+  }
+
+  test('harnesses in one workspace keep their own process and model catalog', async () => {
+    const { one, two } = await twoHarnesses()
+    expect(await catalog(one)).toEqual(['one-model'])
+    expect(await catalog(two)).toEqual(['two-model'])
+    expect(await pid(one)).not.toBe(await pid(two))
+  })
+
+  test('a running chat counts only for its own harness', async () => {
+    const { one, two } = await twoHarnesses({ holdPrompts: true })
+    const session = { workspaceId: one.ctx.workspaceId, sessionId: one.sessionId }
+    await sendAcpMessage(one.config, { ...one.ctx, ...session, isNew: false, content: 'go' })
+    expect(getAcpActiveSessions(one.config.id).map(s => s.sessionId)).toEqual([one.sessionId])
+    expect(getAcpActiveSessions(two.config.id)).toEqual([])
+    await interruptAcpRun(one.config, session)
+  })
+
+  // A reinstall, an edited entry or a new secret changes what the agent is
+  // started with.
+  test('a process started from an older spawn spec is replaced', async () => {
+    const agent = await mockAgent({ harness: `acp:spec-${seq}`, newSessions: [newSession('m')] })
+    await catalog(agent)
+    const before = await pid(agent)
+    agent.setEnv({ API_KEY: 'new' })
+    const session = { sessionId: agent.sessionId, isNew: true, content: 'hi' }
+    await sendAcpMessage(agent.config, { ...agent.ctx, ...session })
+    expect(await pid(agent)).not.toBe(before)
+  })
+
+  // Stop must reach the turn's own process: a removed harness cannot start one.
+  test('a running turn stops after its harness can no longer start', async () => {
+    const agent = await mockAgent({ harness: `acp:stop-${seq}`, holdPrompts: true })
+    const session = { workspaceId: agent.ctx.workspaceId, sessionId: agent.sessionId }
+    await sendAcpMessage(agent.config, { ...agent.ctx, ...session, isNew: false, content: 'go' })
+    await agent.callsAfter(3)
+    agent.failSpawn(new Error('The harness was removed'))
+
+    await interruptAcpRun(agent.config, session)
+    expect((await agent.callsAfter(4)).map(call => call.method)).toContain('session/cancel')
+    for (let tries = 0; tries < 100 && getAcpActiveSessions(agent.config.id).length; tries++) {
+      await Bun.sleep(20)
+    }
+    expect(getAcpActiveSessions(agent.config.id)).toEqual([])
+  })
+
+  test('removing a harness from the list stops its idle process', async () => {
+    const agent = await mockAgent({ newSessions: [newSession('m')] })
+    const id = `mock-${seq}`
+    const harness = `acp:${id}` as const
+    const scope = { harness, workspacePath: agent.dir }
+    setAppSettingsDir(agent.dir)
+    setWorkspaceEnvStorePath(join(agent.dir, 'env.json'), join(agent.dir, 'secrets.json'))
+    try {
+      const spec = await agent.config.spawn(agent.ctx)
+      addAcpHarness({ id, name: id, command: spec.command, args: [...spec.args], env: spec.env })
+      const ws = { id: agent.ctx.workspaceId, path: agent.dir, addedAt: '', harness }
+      await harnessFor(harness).listModels!(ws)
+      expect((await getAcpProcessInfo(scope, null)).running).toBe(true)
+
+      removeAcpHarness(id)
+      allHarnesses()
+      for (let tries = 0; tries < 100 && (await getAcpProcessInfo(scope, null)).running; tries++) {
+        await Bun.sleep(20)
+      }
+      expect((await getAcpProcessInfo(scope, null)).running).toBe(false)
+    } finally {
+      setAppSettingsDir(DATA_DIR)
+      resetWorkspaceEnvForTest()
+    }
+  })
 })

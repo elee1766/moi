@@ -17,12 +17,16 @@ import {
   getAcpActiveSessions,
   getLiveAcpEvents,
   interruptAcpRun,
+  restartAcpHarnessWhenIdle,
   restartAcpWorkspaceWhenIdle,
   sendAcpMessage
 } from './session'
 import type { AcpHarnessConfig } from './harnesses'
 import { archiveAcpSession } from './archived'
 import { getAcpProcessInfo, killAcpWorkspace, killAllAcpClients } from './client'
+import { clearAcpModelCaches } from './model-state'
+import { scopeKey } from './scope'
+import { harnessStore } from '../auth'
 import { findCommand } from '../executable'
 import { loginShellPath } from '../shell-path'
 import { getHarnessSecretEnv } from '../../workspaces/env'
@@ -51,9 +55,12 @@ export function createAcpHarness({
   capabilities,
   overrides
 }: AcpHarnessOptions): Harness {
+  // State is kept per harness (./scope.ts), so these hooks touch only this
+  // harness's processes and sessions.
+  const scope = (workspacePath: string) => ({ harness: config.id, workspacePath })
   const stop = (workspacePath: string) => {
-    forgetAcpWorkspaceSessions(workspacePath)
-    killAcpWorkspace(workspacePath)
+    forgetAcpWorkspaceSessions(scope(workspacePath))
+    killAcpWorkspace(scope(workspacePath))
   }
   return {
     id: config.id,
@@ -71,10 +78,10 @@ export function createAcpHarness({
     // Archiving is moi-side (see ./archived.ts): agents differ on whether they
     // implement `session/delete`, and moi only needs to hide the chat.
     archiveSession: async (ws, sessionId) => {
-      await archiveAcpSession(ws.path, sessionId)
-      forgetAcpSession(ws.id, sessionId)
+      await archiveAcpSession(scope(ws.path), sessionId)
+      forgetAcpSession(config.id, ws.id, sessionId)
     },
-    activeSessions: () => getAcpActiveSessions(),
+    activeSessions: () => getAcpActiveSessions(config.id),
 
     listSessions: ws => listAcpSessions(config, ctxOf(ws)),
     workspacePreview: (ws, includeFirstUserMessage) =>
@@ -82,7 +89,7 @@ export function createAcpHarness({
     // Prefer the live view when one exists; otherwise resume the session so WS
     // frames upsert into the same view.
     sessionEvents: async (ws, sessionId) => {
-      const live = getLiveAcpEvents(ws.id, sessionId)
+      const live = getLiveAcpEvents(config.id, ws.id, sessionId)
       if (live) return live
       try {
         return await ensureAcpSessionLive(config, { ...ctxOf(ws), sessionId })
@@ -100,18 +107,20 @@ export function createAcpHarness({
         : { status: 'unavailable', code: 'not-installed', reason: unavailableReason }
     },
 
-    onEnvChanged: restartAcpWorkspaceWhenIdle,
+    onEnvChanged: workspacePath => restartAcpWorkspaceWhenIdle(scope(workspacePath)),
     stopWorkspace: stop,
+    // Server shutdown: every ACP process goes, including those of harnesses
+    // removed from the list while a turn was running.
     shutdown: () => {
       forgetAllAcpSessions()
       killAllAcpClients()
     },
     skillsDir: workspaceRoot => `${workspaceRoot}/.agents/skills`,
-    debugInfo: ws => getAcpProcessInfo(ws.path, executable()),
-    wireScope: ws => ws.path,
+    debugInfo: ws => getAcpProcessInfo(scope(ws.path), executable()),
+    wireScope: ws => scopeKey(scope(ws.path)),
 
     statusLines: () => {
-      const active = getAcpActiveSessions()
+      const active = getAcpActiveSessions(config.id)
       return [
         `${config.id} executable  ${executable() ?? '(not found)'}`,
         `live ${label} runs  ${active.length}`,
@@ -120,6 +129,15 @@ export function createAcpHarness({
     },
     ...overrides
   }
+}
+
+// A user-configured harness whose entry changed or left the list: its
+// processes restart (or, once removed, stay stopped) after their running
+// turns end, and its cached models and availability are dropped.
+export function retireAcpHarness(harness: HarnessType): void {
+  restartAcpHarnessWhenIdle(harness)
+  clearAcpModelCaches(harness)
+  harnessStore.invalidateHarness(harness)
 }
 
 // A workspace whose harness left the list keeps its harness id. It reports the
