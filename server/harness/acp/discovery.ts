@@ -1,7 +1,7 @@
 // Session list, model catalog and home-card preview over ACP. Provider-agnostic.
 import type { Model, SessionSummary } from '@/lib/types'
 
-import { type AcpProviderConfig, type AcpSpawnContext, acpClient } from './session'
+import { type AcpProviderConfig, type AcpSpawnContext, withAcpClient } from './session'
 import { acpSessionToSessionInfo } from './adapter'
 import { archivedAcpSessions } from './archived'
 import { peekAcpClient } from './client'
@@ -29,26 +29,27 @@ export async function listAcpSessions(
   ctx: AcpSpawnContext
 ): Promise<SessionSummary[]> {
   try {
-    const client = await acpClient(config, ctx)
-    // Archiving is moi-side (see ./archived.ts) — the backend still lists the
-    // chat, so it is filtered here rather than by the agent.
-    const archived = await archivedAcpSessions(scopeOf(config, ctx))
-    const out: SessionSummary[] = []
-    let cursor: string | undefined
-    for (let page = 0; page < PAGE_LIMIT; page++) {
-      const res: ListSessionsResponse = await client.rpc('session/list', {
-        cwd: ctx.workspacePath,
-        ...(cursor ? { cursor } : {})
-      })
-      for (const entry of res.sessions ?? []) {
-        if (entry.sessionId && !archived.has(entry.sessionId)) {
-          out.push(acpSessionToSessionInfo(entry))
+    return await withAcpClient(config, ctx, async client => {
+      // Archiving is moi-side (see ./archived.ts) — the backend still lists the
+      // chat, so it is filtered here rather than by the agent.
+      const archived = await archivedAcpSessions(scopeOf(config, ctx))
+      const out: SessionSummary[] = []
+      let cursor: string | undefined
+      for (let page = 0; page < PAGE_LIMIT; page++) {
+        const res: ListSessionsResponse = await client.rpc('session/list', {
+          cwd: ctx.workspacePath,
+          ...(cursor ? { cursor } : {})
+        })
+        for (const entry of res.sessions ?? []) {
+          if (entry.sessionId && !archived.has(entry.sessionId)) {
+            out.push(acpSessionToSessionInfo(entry))
+          }
         }
+        if (!res.nextCursor) break
+        cursor = res.nextCursor
       }
-      if (!res.nextCursor) break
-      cursor = res.nextCursor
-    }
-    return out.sort((a, b) => b.lastModified - a.lastModified)
+      return out.sort((a, b) => b.lastModified - a.lastModified)
+    })
   } catch (err) {
     debug(`${config.id} session/list failed: ${err instanceof Error ? err.message : String(err)}`)
     return []
@@ -97,12 +98,13 @@ async function discoverAcpModelState(
   config: AcpProviderConfig,
   ctx: AcpSpawnContext
 ): Promise<AcpModelState | undefined> {
-  const client = await acpClient(config, ctx)
-  const created = await client.rpc<AcpNewSessionResult>('session/new', {
-    cwd: ctx.workspacePath,
-    mcpServers: []
+  return withAcpClient(config, ctx, async client => {
+    const created = await client.rpc<AcpNewSessionResult>('session/new', {
+      cwd: ctx.workspacePath,
+      mcpServers: []
+    })
+    return acpModelState(created)
   })
-  return acpModelState(created)
 }
 
 export async function listAcpModels(

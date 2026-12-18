@@ -61,7 +61,7 @@ import {
 import { getClientFrameLog, getWireLog } from '../harness/debug'
 import { loginShellPath } from '../harness/shell-path'
 import { isAcpHarness, isSwitchableHarness } from '@/lib/harness-types'
-import { allHarnesses, harnessFor, isHarnessType } from '../harness/registry'
+import { allActiveSessions, harnessFor, isHarnessType } from '../harness/registry'
 import {
   createWorkspaceDirectory,
   listWorkspaceSuggestions,
@@ -1314,9 +1314,7 @@ api.post('/api/update', async c => {
     )
   }
 
-  const agentRunning = hasRunningAgentSessions(
-    allHarnesses().flatMap(harness => harness.activeSessions())
-  )
+  const agentRunning = hasRunningAgentSessions(allActiveSessions())
   if (agentRunning) {
     return c.text(UPDATE_ACTIVE_AGENT_MESSAGE, 409)
   }

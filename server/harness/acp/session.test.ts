@@ -17,7 +17,7 @@ import type { AcpHarnessType, HarnessType } from '@/lib/types'
 import { setAppSettingsDir } from '../../app-settings'
 import { DATA_DIR } from '../../data-dir'
 import { resetWorkspaceEnvForTest, setWorkspaceEnvStorePath } from '../../workspaces/env'
-import { allHarnesses, harnessFor } from '../registry'
+import { allActiveSessions, allHarnesses, harnessFor } from '../registry'
 import { getAcpProcessInfo, killAllAcpClients } from './client'
 import { listAcpModels } from './discovery'
 import { addAcpHarness, removeAcpHarness } from './harnesses'
@@ -41,7 +41,8 @@ let seq = 0
 // the history replayed on `session/load`, MOCK_NEW_SESSIONS answers successive
 // `session/new` calls (the last entry repeats), MOCK_HOLD_PROMPTS leaves every
 // `session/prompt` unanswered like a turn still running until `session/cancel`,
-// and every request is appended to MOCK_METHOD_LOG.
+// MOCK_LOAD_DELAY_MS delays the `session/load` answer, and every request is
+// appended to MOCK_METHOD_LOG.
 const AGENT_SOURCE = `
 const { appendFileSync } = require('node:fs')
 const updates = JSON.parse(process.env.MOCK_UPDATES ?? '[]')
@@ -65,14 +66,16 @@ process.stdin.on('data', chunk => {
       const next = newSessions[Math.min(created++, newSessions.length - 1)]
       send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: process.env.MOCK_SESSION_ID, ...next } })
     } else if (msg.method === 'session/load') {
-      for (const update of updates) {
-        send({
-          jsonrpc: '2.0',
-          method: 'session/update',
-          params: { sessionId: msg.params.sessionId, update }
-        })
-      }
-      send({ jsonrpc: '2.0', id: msg.id, result: {} })
+      setTimeout(() => {
+        for (const update of updates) {
+          send({
+            jsonrpc: '2.0',
+            method: 'session/update',
+            params: { sessionId: msg.params.sessionId, update }
+          })
+        }
+        send({ jsonrpc: '2.0', id: msg.id, result: {} })
+      }, Number(process.env.MOCK_LOAD_DELAY_MS ?? 0))
     } else if (msg.method === 'session/prompt') {
       if (!process.env.MOCK_HOLD_PROMPTS) {
         send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } })
@@ -94,6 +97,7 @@ type MockAgentOptions = {
   updates?: unknown[]
   newSessions?: unknown[]
   holdPrompts?: boolean
+  loadDelayMs?: number
   modelStateFingerprint?: AcpProviderConfig['modelStateFingerprint']
   // A user-configured harness id instead of Hermes, and a workspace another
   // mock agent already uses.
@@ -134,17 +138,21 @@ async function mockAgent(options: MockAgentOptions = {}) {
           MOCK_UPDATES: JSON.stringify(options.updates ?? []),
           MOCK_NEW_SESSIONS: JSON.stringify(options.newSessions ?? []),
           ...(options.holdPrompts ? { MOCK_HOLD_PROMPTS: '1' } : {}),
+          ...(options.loadDelayMs ? { MOCK_LOAD_DELAY_MS: String(options.loadDelayMs) } : {}),
           ...extraEnv
         }
       }
     }
   }
-  // Every request the agent received, in order.
-  const calls = async (): Promise<LoggedRpc[]> =>
-    (await Bun.file(methodLog).text())
+  // Every request the agent received, in order (none before it starts).
+  const calls = async (): Promise<LoggedRpc[]> => {
+    const log = Bun.file(methodLog)
+    if (!(await log.exists())) return []
+    return (await log.text())
       .trim()
       .split('\n')
       .map(line => JSON.parse(line) as LoggedRpc)
+  }
   return {
     dir,
     config,
@@ -539,6 +547,25 @@ test('an env change restarts a busy agent only after its turn ends', async () =>
   expect(await running()).toBe(false)
 })
 
+// The send has the process but no running turn while it resumes the chat.
+test('an env change during a send restarts the agent only after that turn', async () => {
+  const agent = await mockAgent({ holdPrompts: true, loadDelayMs: 300 })
+  const session = { workspaceId: agent.ctx.workspaceId, sessionId: agent.sessionId }
+  const sent = sendAcpMessage(agent.config, {
+    ...agent.ctx,
+    ...session,
+    isNew: false,
+    content: 'go'
+  })
+  await agent.callsAfter(2)
+  restartAcpWorkspaceWhenIdle(agent.scope)
+
+  await sent
+  expect((await agent.callsAfter(3)).map(call => call.method)).toContain('session/prompt')
+  expect((await getAcpProcessInfo(agent.scope, null)).running).toBe(true)
+  await interruptAcpRun(agent.config, session)
+})
+
 describe('ACP harness isolation', () => {
   const catalog = async (agent: Awaited<ReturnType<typeof mockAgent>>) =>
     (await listAcpModels(agent.config, agent.ctx)).map(m => m.value)
@@ -603,6 +630,29 @@ describe('ACP harness isolation', () => {
       await Bun.sleep(20)
     }
     expect(getAcpActiveSessions(agent.config.id)).toEqual([])
+  })
+
+  test('a turn of a removed harness shows as running until it ends', async () => {
+    const id = 'removed-running'
+    const agent = await mockAgent({ harness: `acp:${id}`, holdPrompts: true })
+    const session = { workspaceId: agent.ctx.workspaceId, sessionId: agent.sessionId }
+    const running = () => allActiveSessions().some(s => s.sessionId === agent.sessionId)
+    setAppSettingsDir(agent.dir)
+    setWorkspaceEnvStorePath(join(agent.dir, 'env.json'), join(agent.dir, 'secrets.json'))
+    try {
+      addAcpHarness({ id, name: id, command: process.execPath, args: [] })
+      allHarnesses()
+      await sendAcpMessage(agent.config, { ...agent.ctx, ...session, isNew: false, content: 'go' })
+      removeAcpHarness(id)
+      expect(running()).toBe(true)
+
+      await interruptAcpRun(agent.config, session)
+      for (let tries = 0; tries < 100 && running(); tries++) await Bun.sleep(20)
+      expect(running()).toBe(false)
+    } finally {
+      setAppSettingsDir(DATA_DIR)
+      resetWorkspaceEnvForTest()
+    }
   })
 
   test('removing a harness from the list stops its idle process', async () => {

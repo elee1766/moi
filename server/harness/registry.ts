@@ -30,10 +30,13 @@ const builtins = {
 // old one is retired: its processes restart once idle, its cached models and
 // availability go.
 const acpHarnesses = new Map<AcpHarnessType, { key: string; harness: Harness }>()
+// Removed harnesses that may still be finishing a turn (see allActiveSessions).
+const retiring = new Set<AcpHarnessType>()
 
 function harnessForConfig(config: AcpHarnessConfig): Harness {
   const harness = acpHarness(config.id)
   const key = JSON.stringify(config)
+  retiring.delete(harness)
   const cached = acpHarnesses.get(harness)
   if (cached?.key === key) return cached.harness
   if (cached) retireAcpHarness(harness)
@@ -46,6 +49,7 @@ function harnessForConfig(config: AcpHarnessConfig): Harness {
 function forgetRemoved(harness: AcpHarnessType): void {
   if (!acpHarnesses.delete(harness)) return
   retireAcpHarness(harness)
+  retiring.add(harness)
 }
 
 // An untyped registry entry is a Claude Code workspace (pre-typing legacy).
@@ -66,6 +70,18 @@ export function allHarnesses(): Harness[] {
     if (!configs.some(config => acpHarness(config.id) === harness)) forgetRemoved(harness)
   }
   return [...Object.values(builtins), ...configs.map(harnessForConfig)]
+}
+
+// Running chats of every harness, including a removed one still finishing a
+// turn, so status and update checks see that turn until it ends.
+export function allActiveSessions(): ReturnType<Harness['activeSessions']> {
+  const sessions = allHarnesses().flatMap(harness => harness.activeSessions())
+  for (const harness of retiring) {
+    const running = removedAcpHarness(harness).activeSessions()
+    if (running.length) sessions.push(...running)
+    else retiring.delete(harness)
+  }
+  return sessions
 }
 
 // Is this string a harness moi can actually drive? (Validates the `harness`

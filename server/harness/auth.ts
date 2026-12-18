@@ -245,10 +245,16 @@ export function createHarnessStore(options: HarnessStoreOptions) {
   }
 
   // Drop the cached snapshot so the next read re-probes (e.g. after an env
-  // change swaps credentials).
+  // change swaps credentials). For a workspace, every harness's answer goes:
+  // its env reaches whichever harness runs there later too.
   function invalidate(context: HarnessTarget) {
-    const entry = entries.get(entryKey(context))
-    if (entry) clearEntry(entry)
+    if (typeof context === 'string') {
+      const entry = entries.get(entryKey(context))
+      if (entry) clearEntry(entry)
+      return
+    }
+    const prefix = `workspace:${context.id}\0`
+    for (const [key, entry] of entries) if (key.startsWith(prefix)) clearEntry(entry)
   }
 
   // Every cached answer for a harness whose setup changed (a user-configured

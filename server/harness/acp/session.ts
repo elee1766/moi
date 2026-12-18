@@ -449,7 +449,14 @@ async function resumeSession(
 ): Promise<SessionRecord> {
   const existing = sessions.get(liveKey(config.id, input.workspaceId, input.sessionId))
   if (existing) return existing
-  const client = await acpClient(config, input)
+  return withAcpClient(config, input, client => loadSession(config, input, client))
+}
+
+async function loadSession(
+  config: AcpProviderConfig,
+  input: AcpSpawnContext & { sessionId: string },
+  client: AcpClient
+): Promise<SessionRecord> {
   const rec = createRecord({ ...input, client, config })
   // `session/load` replays the whole transcript as session/update
   // notifications on this connection — they flow through the same handler,
@@ -620,16 +627,29 @@ export async function sendAcpMessage(
     context?: MoiContext
   }
 ): Promise<void> {
-  // Getting the process first also replaces one started from an older spawn
-  // spec before this send uses it. Starting it fails again inside the send,
-  // where the error reaches the chat, so a failure here only picks the image
-  // default.
-  const running = await acpClient(config, input).catch(() => null)
+  // Held until the prompt starts, so an env change made meanwhile restarts the
+  // process after this turn instead of under it. Getting the process also
+  // replaces one started from an older spawn spec. A start failure is raised
+  // inside the send, where it reaches the chat.
+  const held = await holdAcpClient(config, input).catch((err: unknown) =>
+    err instanceof Error ? err : new Error(String(err))
+  )
+  try {
+    await sendOnProcess(config, input, held instanceof Error ? held : held.client)
+  } finally {
+    if (!(held instanceof Error)) held.release()
+  }
+}
+
+async function sendOnProcess(
+  config: AcpProviderConfig,
+  input: Parameters<typeof sendAcpMessage>[1],
+  running: AcpClient | Error
+): Promise<void> {
   const images =
     config.supportsImages ??
-    (running
-      ? running.initializeResult?.agentCapabilities?.promptCapabilities?.image === true
-      : true)
+    (running instanceof Error ||
+      running.initializeResult?.agentCapabilities?.promptCapabilities?.image === true)
   if (!images) {
     await materializeAttachmentPaths(input.workspaceId, input.attachments)
   }
@@ -657,7 +677,8 @@ export async function sendAcpMessage(
   let rec: SessionRecord
   try {
     if (input.isNew) {
-      const client = await acpClient(config, input)
+      if (running instanceof Error) throw running
+      const client = running
       const fingerprint = await config.modelStateFingerprint?.(input)
       const created = await client.rpc<AcpNewSessionResult>('session/new', {
         cwd: input.workspacePath,
@@ -846,30 +867,68 @@ export function forgetAcpSession(
   sessions.delete(key)
 }
 
-// The harness's process for a workspace. One started from a different spawn
-// spec (reinstalled, edited entry, new secret) is replaced, once its running
-// turns end when it is busy; until then it keeps serving them.
-export async function acpClient(
+// Work using a process that has no running turn yet: a send before its prompt
+// starts, a chat replay, a session list. A restart waits for it as it waits
+// for running turns, or the process would die under it.
+const holds = new Map<string, number>()
+
+// The harness's process for a workspace, held until release(). One started
+// from a different spawn spec (reinstalled, edited entry, new secret) is
+// replaced first unless busy; a busy one keeps serving until idle. The hold
+// starts after that check and before the process starts, so a restart
+// requested meanwhile waits for this work.
+export async function holdAcpClient(
   config: AcpProviderConfig,
   ctx: AcpSpawnContext
-): Promise<AcpClient> {
+): Promise<{ client: AcpClient; release: () => void }> {
   const spec = await config.spawn(ctx)
   const scope = { harness: config.id, workspacePath: spec.workspacePath }
   const running = await peekAcpClient(scope)
   if (running && running.startedWith !== specFingerprint(spec)) restartAcpWorkspaceWhenIdle(scope)
-  return getAcpClient(config.id, spec)
+  const key = scopeKey(scope)
+  holds.set(key, (holds.get(key) ?? 0) + 1)
+  let released = false
+  const release = () => {
+    if (released) return
+    released = true
+    const left = (holds.get(key) ?? 1) - 1
+    if (left) holds.set(key, left)
+    else holds.delete(key)
+    if (!left && restartWhenIdle.has(key)) restartAcpWorkspaceWhenIdle(scope)
+  }
+  try {
+    return { client: await getAcpClient(config.id, spec), release }
+  } catch (err) {
+    release()
+    throw err
+  }
+}
+
+export async function withAcpClient<T>(
+  config: AcpProviderConfig,
+  ctx: AcpSpawnContext,
+  work: (client: AcpClient) => Promise<T>
+): Promise<T> {
+  const { client, release } = await holdAcpClient(config, ctx)
+  try {
+    return await work(client)
+  } finally {
+    release()
+  }
 }
 
 // Env is frozen at spawn, so an env change needs a new process. Killing it
 // mid-turn would end that turn (an agent running `moi env set` kills itself),
-// so a busy process restarts once all its turns, including queued sends, end.
+// so a busy process restarts once all its turns, including queued sends, and
+// any work holding it end.
 export function restartAcpWorkspaceWhenIdle(scope: AcpScope): void {
   const key = scopeKey(scope)
-  for (const rec of sessions.values()) {
-    if (scopeKey(scopeOf(rec)) === key && rec.processing) {
-      restartWhenIdle.add(key)
-      return
-    }
+  const busy =
+    holds.has(key) ||
+    [...sessions.values()].some(rec => rec.processing && scopeKey(scopeOf(rec)) === key)
+  if (busy) {
+    restartWhenIdle.add(key)
+    return
   }
   forgetAcpWorkspaceSessions(scope)
   killAcpWorkspace(scope)
