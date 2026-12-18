@@ -36,7 +36,7 @@ import {
   replayedUserParts,
   toolTurnId
 } from './adapter'
-import { type AcpClient, type AcpSpawnSpec, getAcpClient } from './client'
+import { type AcpClient, type AcpSpawnSpec, getAcpClient, killAcpWorkspace } from './client'
 import { cacheAcpModelState } from './model-state'
 import { appendRunDuration, runDurations } from './run-durations'
 import {
@@ -131,6 +131,8 @@ type SessionRecord = {
 
 const sessions = new Map<string, SessionRecord>() // key: `${workspaceId}:${sessionId}`
 const aliases = new Map<string, string>() // `${workspaceId}:${tempId}` -> real id
+// Workspaces whose env changed during a turn, restarted when their last turn ends.
+const restartWhenIdle = new Set<string>()
 
 function recKey(workspaceId: string, sessionId: string): string {
   return `${workspaceId}:${sessionId}`
@@ -583,6 +585,7 @@ function endPrompt(
       void startPrompt(config, rec, next.blocks).catch(() => {})
     } else {
       setProcessing(rec, false)
+      if (restartWhenIdle.has(rec.workspacePath)) restartAcpWorkspaceWhenIdle(rec.workspacePath)
     }
   }
 }
@@ -826,8 +829,23 @@ export function forgetAcpSession(workspaceId: string, sessionId: string): void {
   sessions.delete(key)
 }
 
+// Env is frozen at spawn, so an env change needs a new process. Killing it
+// mid-turn would end that turn (an agent running `moi env set` kills itself),
+// so a busy workspace restarts once all its turns, including queued sends, end.
+export function restartAcpWorkspaceWhenIdle(workspacePath: string): void {
+  for (const rec of sessions.values()) {
+    if (rec.workspacePath === workspacePath && rec.processing) {
+      restartWhenIdle.add(workspacePath)
+      return
+    }
+  }
+  forgetAcpWorkspaceSessions(workspacePath)
+  killAcpWorkspace(workspacePath)
+}
+
 // Drop every in-memory session for a workspace (its process is going away).
 export function forgetAcpWorkspaceSessions(workspacePath: string): void {
+  restartWhenIdle.delete(workspacePath)
   for (const [key, rec] of sessions) {
     if (rec.workspacePath !== workspacePath) continue
     rec.unsubscribe?.()
@@ -836,6 +854,7 @@ export function forgetAcpWorkspaceSessions(workspacePath: string): void {
 }
 
 export function forgetAllAcpSessions(): void {
+  restartWhenIdle.clear()
   for (const [key, rec] of sessions) {
     rec.unsubscribe?.()
     sessions.delete(key)

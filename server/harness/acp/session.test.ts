@@ -12,7 +12,7 @@ import { join } from 'node:path'
 
 import { appendMoiContext, renderMoiContext } from '@/lib/moi-context'
 
-import { killAllAcpClients } from './client'
+import { getAcpProcessInfo, killAllAcpClients } from './client'
 import { listAcpModels } from './discovery'
 import { clearAcpModelCache } from './model-state'
 import { appendRunDuration, setRunDurationsPath } from './run-durations'
@@ -20,6 +20,8 @@ import {
   type AcpProviderConfig,
   ensureAcpSessionLive,
   forgetAllAcpSessions,
+  interruptAcpRun,
+  restartAcpWorkspaceWhenIdle,
   sendAcpMessage
 } from './session'
 
@@ -29,13 +31,14 @@ let seq = 0
 // object per line on stdio. Each test scripts it through env: MOCK_UPDATES is
 // the history replayed on `session/load`, MOCK_NEW_SESSIONS answers successive
 // `session/new` calls (the last entry repeats), MOCK_HOLD_PROMPTS leaves every
-// `session/prompt` unanswered like a turn still running, and every request is
-// appended to MOCK_METHOD_LOG.
+// `session/prompt` unanswered like a turn still running until `session/cancel`,
+// and every request is appended to MOCK_METHOD_LOG.
 const AGENT_SOURCE = `
 const { appendFileSync } = require('node:fs')
 const updates = JSON.parse(process.env.MOCK_UPDATES ?? '[]')
 const newSessions = JSON.parse(process.env.MOCK_NEW_SESSIONS ?? '[]')
 let created = 0
+const held = []
 const send = o => process.stdout.write(JSON.stringify(o) + '\\n')
 let buf = ''
 process.stdin.on('data', chunk => {
@@ -64,7 +67,11 @@ process.stdin.on('data', chunk => {
     } else if (msg.method === 'session/prompt') {
       if (!process.env.MOCK_HOLD_PROMPTS) {
         send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } })
+      } else {
+        held.push(msg.id)
       }
+    } else if (msg.method === 'session/cancel') {
+      for (const id of held.splice(0)) send({ jsonrpc: '2.0', id, result: { stopReason: 'cancelled' } })
     } else if (msg.id !== undefined) {
       send({ jsonrpc: '2.0', id: msg.id, result: {} })
     }
@@ -476,4 +483,21 @@ test('a send returns while its turn is still running', async () => {
   ])
   expect(outcome).toBe('returned')
   expect((await agent.callsAfter(3)).map(call => call.method)).toContain('session/prompt')
+})
+
+// An agent that runs `moi env set` changes its own workspace's env mid-turn.
+test('an env change restarts a busy agent only after its turn ends', async () => {
+  const agent = await mockAgent({ holdPrompts: true })
+  const session = { workspaceId: agent.ctx.workspaceId, sessionId: agent.sessionId }
+  await sendAcpMessage(agent.config, { ...agent.ctx, ...session, isNew: false, content: 'set env' })
+  await agent.callsAfter(3)
+  const running = async () => (await getAcpProcessInfo(agent.dir, null)).running
+
+  restartAcpWorkspaceWhenIdle(agent.dir)
+  await Bun.sleep(100)
+  expect(await running()).toBe(true)
+
+  await interruptAcpRun(agent.config, session)
+  for (let tries = 0; tries < 100 && (await running()); tries++) await Bun.sleep(20)
+  expect(await running()).toBe(false)
 })

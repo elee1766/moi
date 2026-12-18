@@ -17,6 +17,7 @@ import {
   getAcpActiveSessions,
   getLiveAcpEvents,
   interruptAcpRun,
+  restartAcpWorkspaceWhenIdle,
   sendAcpMessage
 } from './session'
 import type { AcpAgentEntry } from './agents'
@@ -98,7 +99,7 @@ export function createAcpHarness({
         : { status: 'unavailable', code: 'not-installed', reason: unavailableReason }
     },
 
-    onEnvChanged: stop,
+    onEnvChanged: restartAcpWorkspaceWhenIdle,
     stopWorkspace: stop,
     shutdown: () => {
       forgetAllAcpSessions()
