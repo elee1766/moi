@@ -8,11 +8,11 @@
 //
 // Any agent that follows the ACP spec works from an entry alone. Agents that
 // need protocol workarounds get a provider folder instead (see ../hermes).
-import { readFileSync, statSync } from 'node:fs'
+import { statSync } from 'node:fs'
 
 import { z } from 'zod'
 
-import { appSettingsPath, saveAcpAgentList } from '../../app-settings'
+import { appSettingsPath, getAcpAgentList, updateAcpAgentList } from '../../app-settings'
 
 const AGENT_ID = /^[a-z0-9][a-z0-9._-]*$/
 
@@ -37,24 +37,26 @@ const agentEntrySchema = z
 
 export type AcpAgentEntry = z.output<typeof agentEntrySchema>
 
-let cache: { path: string; mtimeMs: number; agents: AcpAgentEntry[] } | null = null
+// Keyed on the inode too: settings are written by replacing the file, and two
+// writes can share a modification time.
+let cache: { key: string; agents: AcpAgentEntry[] } | null = null
 
 // Re-read when settings.json changes, so `moi agents` edits apply without a
-// restart. A missing file or key is an empty list. Synchronous because harness
-// lookups are.
+// restart. A missing or unreadable file is an empty list: on a managed machine
+// the agent's OS user may not read it. Synchronous because harness lookups are.
 export function listAcpAgents(): AcpAgentEntry[] {
   const path = appSettingsPath()
-  let mtimeMs: number
   try {
-    mtimeMs = statSync(path).mtimeMs
+    const { ino, mtimeMs } = statSync(path)
+    const key = `${path}:${ino}:${mtimeMs}`
+    if (cache?.key !== key) {
+      cache = { key, agents: parseAcpAgents(getAcpAgentList(), path) }
+    }
+    return cache.agents
   } catch {
     cache = null
     return []
   }
-  if (cache?.path !== path || cache.mtimeMs !== mtimeMs) {
-    cache = { path, mtimeMs, agents: parseAcpAgents(readAgentList(path), path) }
-  }
-  return cache.agents
 }
 
 export function findAcpAgent(id: string): AcpAgentEntry | undefined {
@@ -66,27 +68,17 @@ export function isAcpAgentId(id: string): boolean {
 }
 
 export function addAcpAgent(agent: AcpAgentEntry): void {
-  const path = appSettingsPath()
-  const list = readAgentList(path)
-  if (parseAcpAgents(list, path).some(a => a.id === agent.id)) {
-    throw new Error(`An agent with id "${agent.id}" already exists`)
-  }
-  saveAcpAgentList([...list, agent])
+  updateAcpAgentList(list => {
+    if (parseAcpAgents(list, appSettingsPath()).some(a => a.id === agent.id)) {
+      throw new Error(`An agent with id "${agent.id}" already exists`)
+    }
+    return [...list, agent]
+  })
 }
 
 // Entries this file cannot parse are left in place for the user to fix.
 export function removeAcpAgent(id: string): void {
-  const list = readAgentList(appSettingsPath())
-  saveAcpAgentList(list.filter(item => (item as { id?: unknown } | null)?.id !== id))
-}
-
-function readAgentList(path: string): unknown[] {
-  try {
-    const agents = (JSON.parse(readFileSync(path, 'utf8')) as { agents?: unknown } | null)?.agents
-    return Array.isArray(agents) ? agents : []
-  } catch {
-    return []
-  }
+  updateAcpAgentList(list => list.filter(item => (item as { id?: unknown } | null)?.id !== id))
 }
 
 // Invalid entries are dropped with a warning naming the problem, so one bad

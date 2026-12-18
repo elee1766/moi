@@ -299,10 +299,11 @@ export const harnessStore = createHarnessStore({
       return (await harness.availability?.(context)) ?? { status: 'available' }
     }
     if (!harness.authStatus) {
-      // ACP agents from the agent list have no fixed executable entry; their
-      // availability is the configured command's.
+      // The agent's own check, else (OpenClaw) its executable on PATH. Every
+      // ACP agent has its own check.
+      if (harness.availability) return harness.availability()
       return isAcpHarness(harness.id)
-        ? ((await harness.availability?.()) ?? { status: 'available' })
+        ? { status: 'available' }
         : pathHarnessAvailability(harness.id)
     }
     const runtime = await harness.availability?.()

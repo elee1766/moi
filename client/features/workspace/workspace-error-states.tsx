@@ -7,7 +7,7 @@ import { IconFolderOff } from '@tabler/icons-react'
 import { harnessIcon } from '@/client/lib/harness-presentation'
 import { Button } from '@/client/components/ui/button'
 import { useDeleteWorkspace } from '@/client/features/home/api'
-import type { HarnessAvailability, HarnessType } from '@/lib/types'
+import type { AcpAgentInfo, HarnessAvailability, HarnessType } from '@/lib/types'
 
 type RetryProps = {
   retrying: boolean
@@ -52,11 +52,13 @@ export function WorkspaceFolderMissingState({ workspaceId }: WorkspaceFolderMiss
 
 type HarnessUnavailableStateProps = RetryProps & {
   harness: HarnessType
+  agent?: AcpAgentInfo
   availability: Exclude<HarnessAvailability, { status: 'available' }>
 }
 
 export function HarnessUnavailableState({
   harness,
+  agent,
   availability,
   ...retry
 }: HarnessUnavailableStateProps) {
@@ -65,6 +67,7 @@ export function HarnessUnavailableState({
     <WorkspaceErrorMessage
       title={needsTerminalLogin ? 'Connect your agent' : 'Your agent is unavailable'}
       harness={harness}
+      agent={agent}
       {...retry}
     >
       {availability.reason}
@@ -105,6 +108,8 @@ export function WorkspaceUnavailableState() {
 type WorkspaceErrorMessageProps = RetryProps & {
   title: string
   harness?: HarnessType
+  // An ACP agent's details, for its own icon.
+  agent?: AcpAgentInfo
   children?: ReactNode
   actionLabel?: string
 }
@@ -112,6 +117,7 @@ type WorkspaceErrorMessageProps = RetryProps & {
 export function WorkspaceErrorMessage({
   title,
   harness,
+  agent,
   children,
   retrying,
   onRetry,
@@ -120,7 +126,9 @@ export function WorkspaceErrorMessage({
   return (
     <div className="flex flex-1 items-center justify-center p-6">
       <div className="flex w-full max-w-md flex-col gap-6">
-        {harness && <img src={harnessIcon(harness)} alt="" className="size-10 self-center" />}
+        {harness && (
+          <img src={harnessIcon(harness, agent)} alt="" className="size-10 self-center" />
+        )}
         <h1 className="text-center text-xl font-medium">{title}</h1>
         <div role="alert" className="flex flex-col items-center gap-4">
           {children && (

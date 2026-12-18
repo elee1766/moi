@@ -1,6 +1,6 @@
 import { IconLoader2 } from '@tabler/icons-react'
 
-import { WorkspaceIcon } from '@/client/components/shared/workspace-icon'
+import { WorkspaceHarnessIcon } from '@/client/features/workspace/workspace-harness-icon'
 import { Button } from '@/client/components/ui/button'
 import { WorkspaceListRow, WorkspaceListSection } from './workspace-list-section'
 import { toast } from '@/client/components/ui/toast'
@@ -32,7 +32,7 @@ function TrashRow({ workspace }: TrashRowProps) {
   const restore = useRestoreWorkspace()
   return (
     <WorkspaceListRow>
-      <WorkspaceIcon
+      <WorkspaceHarnessIcon
         icon={workspace.icon}
         harness={workspace.harness}
         workspaceTheme={workspace.theme}

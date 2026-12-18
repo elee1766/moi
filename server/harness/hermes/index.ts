@@ -53,7 +53,7 @@ const config: AcpProviderConfig = {
     const agentId = profile?.agentId ?? ctx.agentId ?? DEFAULT_PROFILE
     const args = agentId === DEFAULT_PROFILE ? ['acp'] : ['-p', agentId, 'acp']
     return {
-      provider: 'hermes',
+      name: 'hermes',
       command: bin,
       args,
       workspacePath: ctx.workspacePath

@@ -5,12 +5,19 @@ import { harnessIcon } from '@/client/lib/harness-presentation'
 import { resolveIdentityIcon } from '@/client/lib/identity-icon-registry'
 import { cn } from '@/client/lib/cn'
 import { DEFAULT_PRIMARY_COLOR, deriveThemeColors, resolveThemeColorOverrides } from '@/lib/themes'
-import type { WorkspaceIcon as WorkspaceIconValue, WorkspaceLayout, HarnessType } from '@/lib/types'
+import type {
+  AcpAgentInfo,
+  WorkspaceIcon as WorkspaceIconValue,
+  WorkspaceLayout,
+  HarnessType
+} from '@/lib/types'
 
-type WorkspaceIconProps = {
+export type WorkspaceIconProps = {
   className?: string
   icon?: WorkspaceIconValue | { type: 'glyph'; value: 'dots'; background?: 'theme' }
   harness?: HarnessType | null
+  // An ACP agent's details, for its own icon as the fallback image.
+  agent?: AcpAgentInfo
   workspaceTheme?: WorkspaceLayout['theme']
 }
 
@@ -59,10 +66,16 @@ export function workspaceIconColors(
   }
 }
 
-export function WorkspaceIcon({ className, icon, harness, workspaceTheme }: WorkspaceIconProps) {
+export function WorkspaceIcon({
+  className,
+  icon,
+  harness,
+  agent,
+  workspaceTheme
+}: WorkspaceIconProps) {
   const colors = workspaceIconColors(icon, workspaceTheme)
   const themed = !!colors
-  const fallbackIcon = harnessIcon(harness ?? 'claude-code')
+  const fallbackIcon = harnessIcon(harness ?? 'claude-code', agent)
 
   return (
     <span

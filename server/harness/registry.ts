@@ -9,7 +9,7 @@ import { acpAgentId, acpHarness, isAcpHarness } from '@/lib/harness-types'
 import type { AcpHarnessType, BuiltinHarnessType, HarnessType, WorkspaceEntry } from '@/lib/types'
 
 import { type AcpAgentEntry, findAcpAgent, listAcpAgents } from './acp/agents'
-import { acpAgentHarness } from './acp/harness'
+import { acpAgentHarness, removedAgentHarness } from './acp/harness'
 import { claudeCodeHarness } from './claude-code'
 import { codexHarness } from './codex'
 import { hermesHarness } from './hermes'
@@ -25,26 +25,18 @@ const builtins = {
   hermes: hermesHarness
 } satisfies Record<BuiltinHarnessType, Harness>
 
-// Rebuilt when the entry changes, so an edited command applies to the next spawn.
-const acpHarnesses = new Map<AcpHarnessType, { agent: AcpAgentEntry; harness: Harness }>()
+// Keyed by the entry's content: an edited entry gets a new harness, so its
+// command applies to the next spawn, and other settings changes keep it.
+const acpHarnesses = new Map<AcpHarnessType, { key: string; harness: Harness }>()
 
-function harnessForAgent(harness: AcpHarnessType, agent: AcpAgentEntry): Harness {
+function harnessForAgent(agent: AcpAgentEntry): Harness {
+  const harness = acpHarness(agent.id)
+  const key = JSON.stringify(agent)
   const cached = acpHarnesses.get(harness)
-  if (cached?.agent === agent) return cached.harness
+  if (cached?.key === key) return cached.harness
   const built = acpAgentHarness(harness, agent)
-  acpHarnesses.set(harness, { agent, harness: built })
+  acpHarnesses.set(harness, { key, harness: built })
   return built
-}
-
-// A workspace bound to an agent that left the list keeps its harness id, and
-// reports why it cannot run.
-function missingAgentHarness(harness: AcpHarnessType): Harness {
-  return acpAgentHarness(harness, {
-    id: acpAgentId(harness),
-    name: acpAgentId(harness),
-    command: acpAgentId(harness),
-    args: []
-  })
 }
 
 // An untyped registry entry is a Claude Code workspace (pre-typing legacy).
@@ -52,16 +44,19 @@ export function harnessFor(ws: Pick<WorkspaceEntry, 'harness'> | HarnessType | u
   const harness = typeof ws === 'string' ? ws : ws?.harness
   if (isAcpHarness(harness)) {
     const agent = findAcpAgent(acpAgentId(harness))
-    return agent ? harnessForAgent(harness, agent) : missingAgentHarness(harness)
+    if (agent) return harnessForAgent(agent)
+    acpHarnesses.delete(harness)
+    return removedAgentHarness(harness)
   }
   return (harness && harness in builtins && builtins[harness]) || claudeCodeHarness
 }
 
 export function allHarnesses(): Harness[] {
-  return [
-    ...Object.values(builtins),
-    ...listAcpAgents().map(agent => harnessForAgent(acpHarness(agent.id), agent))
-  ]
+  const agents = listAcpAgents()
+  for (const harness of acpHarnesses.keys()) {
+    if (!agents.some(agent => acpHarness(agent.id) === harness)) acpHarnesses.delete(harness)
+  }
+  return [...Object.values(builtins), ...agents.map(harnessForAgent)]
 }
 
 // Is this string a harness moi can actually drive? (Validates the `harness`

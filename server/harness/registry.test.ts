@@ -37,8 +37,10 @@ test('ACP agents from the agent list register as acp:<id> harnesses', async () =
       status: 'unavailable',
       code: 'not-installed'
     })
-    // A workspace whose agent left the list keeps its id and says it cannot run.
+    // A workspace whose agent left the list keeps its id and says it cannot run,
+    // even when the agent's id is also a command on PATH.
     expect(harnessFor('acp:unknown').id).toBe('acp:unknown')
+    expect(await harnessFor('acp:sh').availability!()).toMatchObject({ status: 'unavailable' })
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

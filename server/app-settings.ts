@@ -78,8 +78,16 @@ export function appSettingsPath(): string {
   return join(_dir, 'settings.json')
 }
 
-export function saveAcpAgentList(agents: unknown[]): void {
-  store().set('agents', agents)
+// The raw agent list; harness/acp/agents.ts parses it.
+export function getAcpAgentList(): unknown[] {
+  return store().get('agents') ?? []
+}
+
+// Read and write in one synchronous step, so no other write in this process
+// lands in between.
+export function updateAcpAgentList(update: (agents: unknown[]) => unknown[]): void {
+  const settings = store()
+  settings.set('agents', update(settings.get('agents') ?? []))
 }
 
 // Merge a partial settings object over the stored one and return the result.

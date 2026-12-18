@@ -2,7 +2,7 @@ import { useState } from 'react'
 
 import { IconLetterCase, IconSettings } from '@tabler/icons-react'
 
-import { WorkspaceIcon } from '@/client/components/shared/workspace-icon'
+import { WorkspaceHarnessIcon } from '@/client/features/workspace/workspace-harness-icon'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -34,7 +34,7 @@ export function WorkspaceMenu({ onOpenTheme }: WorkspaceMenuProps) {
           onPointerEnter={() => setIconHovered(true)}
           onPointerLeave={() => setIconHovered(false)}
         >
-          <WorkspaceIcon
+          <WorkspaceHarnessIcon
             icon={
               iconHovered || menuOpen
                 ? { ...layout.icon, type: 'glyph', value: 'dots' }

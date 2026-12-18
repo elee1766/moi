@@ -15,7 +15,7 @@ import {
 import { Button } from '@/client/components/ui/button'
 import { Input } from '@/client/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/client/components/ui/popover'
-import { WorkspaceIcon } from '@/client/components/shared/workspace-icon'
+import { WorkspaceHarnessIcon } from '@/client/features/workspace/workspace-harness-icon'
 import { useDeleteWorkspace } from '@/client/features/home/api'
 import { useWorkspaceLayoutCtx } from '@/client/features/workspace/workspace-layout-context'
 import { harnessIcon, harnessLabel } from '@/client/lib/harness-presentation'
@@ -127,7 +127,7 @@ function WorkspaceIconSetting() {
             aria-label="Change workspace icon"
             className="inline-flex cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
-            <WorkspaceIcon
+            <WorkspaceHarnessIcon
               icon={layout.icon}
               harness={harness}
               workspaceTheme={layout.theme}
@@ -256,8 +256,12 @@ function WorkspaceHarnessSetting() {
                   disabled={Boolean(reason) || change.isPending}
                   aria-label="Agent"
                 >
-                  <img src={harnessIcon(current)} alt="" className="size-4 shrink-0" />
-                  {harnessLabel(current)}
+                  <img
+                    src={harnessIcon(current, statuses?.[current]?.agent)}
+                    alt=""
+                    className="size-4 shrink-0"
+                  />
+                  {harnessLabel(current, statuses?.[current]?.agent)}
                   <IconChevronDown stroke={1.5} />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="min-w-44">
@@ -267,8 +271,12 @@ function WorkspaceHarnessSetting() {
                   >
                     {options.map(option => (
                       <DropdownMenuRadioItem key={option} value={option}>
-                        <img src={harnessIcon(option)} alt="" className="size-4 shrink-0" />
-                        {harnessLabel(option)}
+                        <img
+                          src={harnessIcon(option, statuses?.[option]?.agent)}
+                          alt=""
+                          className="size-4 shrink-0"
+                        />
+                        {harnessLabel(option, statuses?.[option]?.agent)}
                       </DropdownMenuRadioItem>
                     ))}
                   </DropdownMenuRadioGroup>

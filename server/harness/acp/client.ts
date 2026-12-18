@@ -34,8 +34,8 @@ type Json = Record<string, unknown>
 type NotificationListener = (method: string, params: Json) => void
 
 export type AcpSpawnSpec = {
-  // Provider id, used for log prefixes and the wire tap scope.
-  provider: string
+  // Agent name for log prefixes and error messages.
+  name: string
   // Absolute path to the agent binary (already resolved through PATH).
   command: string
   args: readonly string[]
@@ -78,7 +78,7 @@ const clients = new Map<string, Promise<ClientRecord>>() // key: workspacePath
 const CLIENT_CAPABILITIES = { fs: { readTextFile: false, writeTextFile: false } }
 
 async function startClient(spec: AcpSpawnSpec): Promise<ClientRecord> {
-  const { provider, command, args, workspacePath } = spec
+  const { name, command, args, workspacePath } = spec
   const workspaceEnv = await resolveWorkspaceEnv(workspacePath)
   const proc = Bun.spawn(agentCommand([command, ...args]), {
     cwd: workspacePath,
@@ -105,7 +105,7 @@ async function startClient(spec: AcpSpawnSpec): Promise<ClientRecord> {
   }
 
   function rpc<T>(method: string, params: Json = {}): Promise<T> {
-    if (!alive) return Promise.reject(new Error(`${provider} agent not running`))
+    if (!alive) return Promise.reject(new Error(`${name} agent not running`))
     const id = nextId++
     send({ jsonrpc: '2.0', id, method, params })
     return new Promise<T>((resolve, reject) => {
@@ -115,7 +115,7 @@ async function startClient(spec: AcpSpawnSpec): Promise<ClientRecord> {
           ? null
           : setTimeout(() => {
               pending.delete(id)
-              reject(new Error(`${provider} rpc timeout: ${method}`))
+              reject(new Error(`${name} rpc timeout: ${method}`))
             }, timeoutMs)
       pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer })
     })
@@ -126,7 +126,7 @@ async function startClient(spec: AcpSpawnSpec): Promise<ClientRecord> {
       try {
         l(method, params)
       } catch (err) {
-        console.error(`[${provider}] notification listener threw`, err)
+        console.error(`[${name}] notification listener threw`, err)
       }
     }
   }
@@ -205,11 +205,11 @@ async function startClient(spec: AcpSpawnSpec): Promise<ClientRecord> {
       if (clients.get(workspacePath) === recordPromise) clients.delete(workspacePath)
       for (const [, p] of pending) {
         if (p.timer) clearTimeout(p.timer)
-        p.reject(new Error(`${provider} agent exited`))
+        p.reject(new Error(`${name} agent exited`))
       }
       pending.clear()
       fanout('__exit', {})
-      debug(`${provider} acp exited ws=${workspacePath}`)
+      debug(`${name} acp exited ws=${workspacePath}`)
     }
   }
 
@@ -222,7 +222,7 @@ async function startClient(spec: AcpSpawnSpec): Promise<ClientRecord> {
       const text = decoder.decode(value).trim()
       // ACP agents log operational INFO/WARNING to stderr by design; only
       // surface it under debug so a normal run stays quiet.
-      if (text) debug(`[${provider} stderr] ${text}`)
+      if (text) debug(`[${name} stderr] ${text}`)
     }
   }
 
@@ -258,7 +258,7 @@ async function startClient(spec: AcpSpawnSpec): Promise<ClientRecord> {
   }
   const info = client.initializeResult?.agentInfo
   debug(
-    `${provider} acp started ws=${workspacePath} bin=${command} agent=${info?.name ?? '?'}/${info?.version ?? '?'}`
+    `${name} acp started ws=${workspacePath} bin=${command} agent=${info?.name ?? '?'}/${info?.version ?? '?'}`
   )
   return record
 }

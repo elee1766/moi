@@ -14,7 +14,7 @@ import { useAccount } from '@/client/features/account/account-provider'
 import { AccountMenu } from '@/client/features/account/account-menu'
 import { ReorderableList } from '@/client/components/shared/reorderable-list'
 import type { ReorderableRenderState } from '@/client/components/shared/reorderable-list'
-import { WorkspaceIcon } from '@/client/components/shared/workspace-icon'
+import { WorkspaceHarnessIcon } from '@/client/features/workspace/workspace-harness-icon'
 import { Button, buttonVariants } from '@/client/components/ui/button'
 import {
   Tooltip,
@@ -161,7 +161,7 @@ function WorkspaceButton({ workspace, dragOverlay = false, dragState }: Workspac
         active && !dragOverlay && 'bg-accent text-accent-foreground'
       )}
     >
-      <WorkspaceIcon
+      <WorkspaceHarnessIcon
         icon={workspace.icon}
         harness={workspace.harness}
         workspaceTheme={workspace.theme}

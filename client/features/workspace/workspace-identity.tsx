@@ -1,10 +1,13 @@
 import type { ComponentProps, ReactNode } from 'react'
 
-import { WorkspaceIcon } from '@/client/components/shared/workspace-icon'
+import { WorkspaceHarnessIcon } from '@/client/features/workspace/workspace-harness-icon'
 import { InlineInput } from '@/client/components/ui/inline-input'
 import { cn } from '@/client/lib/cn'
 
-export type WorkspaceIdentityProps = Omit<ComponentProps<typeof WorkspaceIcon>, 'className'> & {
+export type WorkspaceIdentityProps = Omit<
+  ComponentProps<typeof WorkspaceHarnessIcon>,
+  'className'
+> & {
   name?: string
   onNameChange?: (name: string) => void
   onNameCommit?: (name: string) => void
@@ -18,7 +21,7 @@ export function WorkspaceIdentity({
   renderIcon,
   ...iconProps
 }: WorkspaceIdentityProps) {
-  const icon = <WorkspaceIcon {...iconProps} className="size-10 rounded-lg" />
+  const icon = <WorkspaceHarnessIcon {...iconProps} className="size-10 rounded-lg" />
 
   return (
     <div className="flex max-w-full min-w-0 flex-1 items-center gap-4">

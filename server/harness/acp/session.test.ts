@@ -98,7 +98,7 @@ async function mockAgent(options: MockAgentOptions = {}) {
       ? { modelStateFingerprint: options.modelStateFingerprint }
       : {}),
     spawn: async () => ({
-      provider: 'hermes',
+      name: 'hermes',
       command: process.execPath,
       args: [agentPath],
       workspacePath: dir,

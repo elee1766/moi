@@ -5,6 +5,7 @@
 // wiring lives here.
 import type { Harness, HarnessCapabilities } from '../types'
 import type { AcpHarnessType, HarnessAvailability, HarnessType } from '@/lib/types'
+import { acpAgentId } from '@/lib/harness-types'
 
 import { acpWorkspacePreview, listAcpModels, listAcpSessions } from './discovery'
 import {
@@ -119,6 +120,23 @@ export function createAcpHarness({
   }
 }
 
+// A workspace whose agent left the list keeps its harness id. It reports the
+// agent as missing and never starts a process.
+export function removedAgentHarness(harness: AcpHarnessType): Harness {
+  const id = acpAgentId(harness)
+  const reason = `The agent "${id}" was removed. Add it again with \`moi agents add\` or pick another agent in settings.`
+  return createAcpHarness({
+    label: id,
+    executable: () => null,
+    unavailableReason: reason,
+    config: {
+      id: harness,
+      provider: 'acp',
+      spawn: () => Promise.reject(new Error(reason))
+    }
+  })
+}
+
 // A harness for an agent-list entry. No mode is forced: permission requests
 // are approved by the client (./client.ts), which is what moi's trust model
 // asks for, and works for any agent whatever its mode ids are.
@@ -135,7 +153,7 @@ export function acpAgentHarness(harness: AcpHarnessType, agent: AcpAgentEntry): 
         const command = executable()
         if (!command) throw new Error(`${agent.command} not found on PATH`)
         return {
-          provider: harness,
+          name: harness,
           command,
           args: agent.args,
           workspacePath: ctx.workspacePath,

@@ -12,7 +12,7 @@ import { CreateWorkspaceDialog } from '@/client/features/workspace/add/create-wo
 import { HomeLogo } from './home-logo'
 import { useAppConfig } from '@/client/api/app-config'
 import { AgentBlobatar } from '@/client/components/shared/agent-blobatar'
-import { WorkspaceIcon } from '@/client/components/shared/workspace-icon'
+import { WorkspaceHarnessIcon } from '@/client/features/workspace/workspace-harness-icon'
 import { Button } from '@/client/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/client/components/ui/tooltip'
 import { hasRunningWorkspaceActivity, useLive } from '@/client/features/chat/chat-store'
@@ -153,7 +153,7 @@ function WorkspaceCard({ workspace }: WorkspaceCardProps) {
           className="flex min-w-0 items-center gap-1.5 font-sans"
           style={getWorkspaceThemeStyle(theme)}
         >
-          <WorkspaceIcon
+          <WorkspaceHarnessIcon
             icon={workspace.icon}
             harness={workspace.harness}
             workspaceTheme={theme}

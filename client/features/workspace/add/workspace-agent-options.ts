@@ -48,10 +48,12 @@ export function getWorkspaceAgentOptions(
   // cannot run when its command is missing.
   const acp = orderHarnesses(Object.keys(statuses).filter(isAcpHarness)).map(harness => {
     const availability = statuses[harness]?.availability
+    const agent = statuses[harness]?.agent
     const disabled = !installed(harness)
     return {
       harness,
-      description: harnessDescription(harness),
+      ...(agent && { agent }),
+      description: harnessDescription(harness, agent),
       disabled,
       disabledReason:
         disabled && availability?.status === 'unavailable' ? availability.reason : undefined

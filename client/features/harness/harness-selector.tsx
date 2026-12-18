@@ -1,11 +1,13 @@
 import { IconCircleCheckFilled } from '@tabler/icons-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/client/components/ui/tooltip'
 import { cn } from '@/client/lib/cn'
-import type { HarnessType } from '@/lib/types'
+import type { AcpAgentInfo, HarnessType } from '@/lib/types'
 import { harnessLabel, harnessIcon } from '@/client/lib/harness-presentation'
 
 export type HarnessOption = {
   harness: HarnessType
+  // An ACP agent's name and icon.
+  agent?: AcpAgentInfo
   description: string
   disabled: boolean
   disabledReason?: string
@@ -56,6 +58,7 @@ type HarnessOptionButtonProps = {
 }
 
 function HarnessOptionButton({ option, selected, onSelect, className }: HarnessOptionButtonProps) {
+  const { agent } = option
   const showDisabledTooltip = Boolean(option.disabledReason)
   const button = (
     <button
@@ -79,7 +82,7 @@ function HarnessOptionButton({ option, selected, onSelect, className }: HarnessO
       )}
     >
       <span className="relative inline-flex">
-        <img src={harnessIcon(option.harness)} alt="" className="size-8 shrink-0" />
+        <img src={harnessIcon(option.harness, agent)} alt="" className="size-8 shrink-0" />
         {selected && (
           <IconCircleCheckFilled
             size={16}
@@ -90,7 +93,9 @@ function HarnessOptionButton({ option, selected, onSelect, className }: HarnessO
         )}
       </span>
       <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="text-sm font-medium text-foreground">{harnessLabel(option.harness)}</span>
+        <span className="text-sm font-medium text-foreground">
+          {harnessLabel(option.harness, agent)}
+        </span>
         <span className="text-xs leading-4 text-muted-foreground">{option.description}</span>
       </span>
     </button>
