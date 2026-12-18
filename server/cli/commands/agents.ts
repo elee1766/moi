@@ -2,7 +2,7 @@
 // system command: the human at the keyboard adds agents, and adding a registry
 // agent is the only point where moi downloads one.
 import { rm } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { basename } from 'node:path'
 
 import * as p from '@clack/prompts'
 import { defineCommand } from 'citty'
@@ -11,19 +11,21 @@ import { parse as parseShell } from 'shell-quote'
 import { acpHarness, isAcpHarness } from '@/lib/harness-types'
 import type { BuiltinHarnessType } from '@/lib/types'
 
-import { DATA_DIR } from '../../data-dir'
+import { isAgentCaller } from '../../agent-caller'
 import {
   type AcpAgentEntry,
   addAcpAgent,
   isAcpAgentId,
   listAcpAgents,
-  removeAcpAgent
+  removeAcpAgent,
+  updateAcpAgent
 } from '../../harness/acp/agents'
 import {
   type RegistryAgent,
   fetchAcpRegistry,
   installRegistryAgent,
   installedCommand,
+  registryAgentDir,
   registryInstall
 } from '../../harness/acp/registry-agents'
 import { harnessLabel, harnessNames } from '../../harness/detect'
@@ -39,11 +41,13 @@ async function printAgents(): Promise<void> {
   const rows = [
     ...builtins.map(h => [
       harnessLabel(h),
+      h,
       'Built-in',
       findHarnessExecutable(h) ? 'Installed' : pc.dim('Not installed')
     ]),
     ...listAcpAgents().map(agent => [
       agent.name,
+      acpHarness(agent.id),
       agent.registry ? 'Registry' : 'Local',
       findCommand(agent.command) ? 'Installed' : pc.yellow('Not found')
     ])
@@ -51,14 +55,19 @@ async function printAgents(): Promise<void> {
   console.log(
     '\n' +
       columns(
-        ['Agent', 'Source', 'Status'].map(h => pc.dim(h)),
+        ['Agent', 'ID', 'Source', 'Status'].map(h => pc.dim(h)),
         rows
       ) +
       '\n'
   )
 }
 
-function requireTerminal(): void {
+// Adding and removing agents is for the human at the keyboard.
+function requireHuman(): void {
+  if (isAgentCaller()) {
+    console.error(pc.red('✗') + ' Only a person can add or remove agents. Ask the user to run it.')
+    process.exit(1)
+  }
   if (process.stdin.isTTY && process.stdout.isTTY) return
   console.error(pc.red('✗') + ' This command is interactive. Run it in a terminal.')
   process.exit(1)
@@ -87,7 +96,7 @@ function freeId(wanted: string): string {
 }
 
 async function addAgent(query?: string): Promise<void> {
-  requireTerminal()
+  requireHuman()
   if (query) return addFromRegistry(query)
   const source = answer(
     await p.select({
@@ -142,8 +151,9 @@ async function addFromRegistry(query?: string): Promise<void> {
           })
         ))
 
+  await loginShellPath()
   const existing = listAcpAgents().find(a => a.registry?.id === agent.id)
-  if (existing) {
+  if (existing && findCommand(existing.command)) {
     p.outro(`${agent.name} is already added`)
     return
   }
@@ -160,10 +170,12 @@ async function addFromRegistry(query?: string): Promise<void> {
       '\n'
   )
   if (!(await installedCommand(install))) {
-    const ok = answer(
-      await p.confirm({ message: `Download and add ${agent.name}?`, initialValue: false })
-    )
-    if (!ok) return p.outro('Nothing added')
+    const message = existing
+      ? `${agent.name} is added but not installed. Download and reinstall it?`
+      : `Download and add ${agent.name}?`
+    if (!answer(await p.confirm({ message, initialValue: false }))) {
+      return p.outro(existing ? 'Nothing changed' : 'Nothing added')
+    }
   }
 
   const spin = p.spinner()
@@ -177,13 +189,18 @@ async function addFromRegistry(query?: string): Promise<void> {
     p.log.error(err instanceof Error ? err.message : String(err))
     process.exit(1)
   }
+  const registry = { id: agent.id, version: agent.version }
+  if (existing) {
+    // Same id, so workspaces on this agent keep working.
+    updateAcpAgent(existing.id, { ...launch, registry })
+    return p.outro(pc.green('✓') + ` Reinstalled ${agent.name}`)
+  }
   addAcpAgent({
     id: freeId(agent.id),
     name: agent.name,
     ...launch,
-    ...(agent.description && { description: agent.description }),
     ...(agent.icon && { icon: agent.icon }),
-    registry: { id: agent.id, version: agent.version }
+    registry
   })
   p.outro(pc.green('✓') + ` Added ${agent.name}`)
 }
@@ -257,7 +274,7 @@ async function addCustom(): Promise<void> {
 }
 
 async function removeAgent(): Promise<void> {
-  requireTerminal()
+  requireHuman()
   const agents = listAcpAgents()
   if (!agents.length) {
     p.log.info('No agents to remove. Built-in agents cannot be removed.')
@@ -288,8 +305,9 @@ async function removeAgent(): Promise<void> {
   removeAcpAgent(agent.id)
   // Downloaded files go too, unless another entry still runs them.
   const registryId = agent.registry?.id
-  if (registryId && !listAcpAgents().some(a => a.registry?.id === registryId)) {
-    await rm(join(DATA_DIR, 'acp-agents', registryId), { recursive: true, force: true })
+  const dir = registryId && registryAgentDir(registryId)
+  if (dir && !listAcpAgents().some(a => a.registry?.id === registryId)) {
+    await rm(dir, { recursive: true, force: true })
   }
   p.outro(pc.green('✓') + ` Removed ${agent.name}`)
 }
@@ -319,7 +337,7 @@ export const agents = defineCommand({
     // citty runs this after a subcommand too.
     if (rawArgs[0] && rawArgs[0] in subCommands) return
     await printAgents()
-    requireTerminal()
+    requireHuman()
     const action = answer(
       await p.select({
         message: 'What would you like to do?',

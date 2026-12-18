@@ -20,7 +20,6 @@ const agentEntrySchema = z
   .object({
     id: z.string().regex(AGENT_ID, 'use lowercase letters, digits, ".", "_" or "-"'),
     name: z.string().optional(),
-    description: z.string().optional(),
     // Image URL shown in the agent picker.
     icon: z.string().optional(),
     // Executable name (looked up on the login-shell PATH) or absolute path.
@@ -74,6 +73,15 @@ export function addAcpAgent(agent: AcpAgentEntry): void {
     }
     return [...list, agent]
   })
+}
+
+// Same id, so workspaces bound to the agent keep working.
+export function updateAcpAgent(id: string, patch: Partial<Omit<AcpAgentEntry, 'id'>>): void {
+  updateAcpAgentList(list =>
+    list.map(item =>
+      (item as { id?: unknown } | null)?.id === id ? { ...(item as object), ...patch } : item
+    )
+  )
 }
 
 // Entries this file cannot parse are left in place for the user to fix.

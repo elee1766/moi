@@ -28,8 +28,9 @@ export function harnessLabel(harness: HarnessType, agent?: AcpAgentInfo): string
   return BUILTIN_HARNESS_LABEL[harness]
 }
 
-export function harnessDescription(harness: HarnessType, agent?: AcpAgentInfo): string {
-  if (isAcpHarness(harness)) return agent?.description ?? 'ACP agent'
+// Registry descriptions vary in length, so ACP agents share one subtitle.
+export function harnessDescription(harness: HarnessType): string {
+  if (isAcpHarness(harness)) return 'ACP agent'
   return builtinDescription[harness]
 }
 

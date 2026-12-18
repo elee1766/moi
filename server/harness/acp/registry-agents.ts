@@ -5,28 +5,45 @@
 import { chmod, mkdir, rm } from 'node:fs/promises'
 import { basename, join, sep } from 'node:path'
 
+import { z } from 'zod'
+
 import { DATA_DIR } from '../../data-dir'
 import type { AcpAgentEntry } from './agents'
 
 const REGISTRY_URL = 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json'
+// A single path segment: no `..`, no separators.
 const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/
 
-type Launch = { args?: string[]; env?: Record<string, string> }
-type BinaryTarget = Launch & { archive: string; sha256?: string; cmd: string }
-type PackageTarget = Launch & { package: string }
-
-export type RegistryAgent = {
-  id: string
-  name: string
-  version: string
-  description?: string
-  icon?: string
-  distribution: {
-    binary?: Record<string, BinaryTarget>
-    npx?: PackageTarget
-    uvx?: PackageTarget
-  }
+// The registry's contents are downloaded and run, so every agent is checked;
+// one that does not match is left out.
+const launch = {
+  args: z.array(z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional()
 }
+const binaryTarget = z.object({
+  archive: z.url({ protocol: /^https$/ }),
+  sha256: z.string().optional(),
+  cmd: z.string().min(1),
+  ...launch
+})
+const packageTarget = z.object({ package: z.string().min(1), ...launch })
+const segment = z.string().regex(SAFE_SEGMENT)
+const registryAgentSchema = z.object({
+  id: segment,
+  name: z.string(),
+  version: segment,
+  description: z.string().optional(),
+  icon: z.string().optional(),
+  distribution: z.object({
+    binary: z.record(z.string(), binaryTarget).optional(),
+    npx: packageTarget.optional(),
+    uvx: packageTarget.optional()
+  })
+})
+
+type BinaryTarget = z.infer<typeof binaryTarget>
+type PackageTarget = z.infer<typeof packageTarget>
+export type RegistryAgent = z.infer<typeof registryAgentSchema>
 
 // How an agent gets onto this machine. `command` is where it will be once
 // installed; npm packages name their executable only after install.
@@ -36,11 +53,21 @@ export type RegistryInstall =
 
 const agentsDir = () => join(DATA_DIR, 'acp-agents')
 
+// Where a registry agent's versions are installed. Null for an id that could
+// name a path outside that folder (`..`, `a/b`), so nothing else is deleted.
+export function registryAgentDir(id: string): string | null {
+  return SAFE_SEGMENT.test(id) ? join(agentsDir(), id) : null
+}
+
 export async function fetchAcpRegistry(): Promise<RegistryAgent[]> {
   const res = await fetch(REGISTRY_URL, { signal: AbortSignal.timeout(30_000) })
   if (!res.ok) throw new Error(`Could not load the ACP registry: HTTP ${res.status}`)
-  const body = (await res.json()) as { agents?: RegistryAgent[] }
-  return Array.isArray(body.agents) ? body.agents : []
+  const body = z.object({ agents: z.array(z.unknown()) }).safeParse(await res.json())
+  if (!body.success) throw new Error('The ACP registry returned an unexpected response')
+  return body.data.agents.flatMap(item => {
+    const agent = registryAgentSchema.safeParse(item)
+    return agent.success ? [agent.data] : []
+  })
 }
 
 // The registry's platform key for this machine (glibc builds on Linux).
@@ -54,9 +81,9 @@ function platformKey(): string {
 // A platform binary comes first: it needs no Node.js or uv. Null when the
 // agent ships nothing for this platform.
 export function registryInstall(agent: RegistryAgent): RegistryInstall | null {
-  // Both name a directory under the data dir.
-  if (!SAFE_SEGMENT.test(agent.id) || !SAFE_SEGMENT.test(agent.version)) return null
-  const dir = join(agentsDir(), agent.id, agent.version)
+  const agentDir = registryAgentDir(agent.id)
+  if (!agentDir || !SAFE_SEGMENT.test(agent.version)) return null
+  const dir = join(agentDir, agent.version)
   const { binary, npx, uvx } = agent.distribution
   const target = binary?.[platformKey()]
   if (target) {

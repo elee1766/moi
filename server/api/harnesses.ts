@@ -30,7 +30,6 @@ harnesses.get('/status', async c => {
         ...(agent && {
           agent: {
             name: agent.name,
-            ...(agent.description && { description: agent.description }),
             ...(agent.icon && { icon: agent.icon })
           }
         })

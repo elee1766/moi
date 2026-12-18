@@ -53,7 +53,7 @@ export function getWorkspaceAgentOptions(
     return {
       harness,
       ...(agent && { agent }),
-      description: harnessDescription(harness, agent),
+      description: harnessDescription(harness),
       disabled,
       disabledReason:
         disabled && availability?.status === 'unavailable' ? availability.reason : undefined

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { DATA_DIR } from '../../data-dir'
-import { type RegistryAgent, registryInstall } from './registry-agents'
+import { type RegistryAgent, registryAgentDir, registryInstall } from './registry-agents'
 
 const platform = `${process.platform === 'win32' ? 'windows' : process.platform}-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}`
 
@@ -32,4 +32,7 @@ test('registry agents install into their own versioned folder in the data dir', 
 test('registry agents cannot name a path outside their folder', () => {
   expect(registryInstall(agent('escape', { binary: binary('../../outside') }))).toBeNull()
   expect(registryInstall(agent('../up', { npx: { package: 'x@1' } }))).toBeNull()
+  // `moi agents remove` deletes this folder, so `..` must not reach the data dir.
+  expect(registryAgentDir('..')).toBeNull()
+  expect(registryAgentDir('a/b')).toBeNull()
 })

@@ -481,7 +481,6 @@ export type HarnessType = BuiltinHarnessType | AcpHarnessType
 // What the UI shows for an ACP agent, from its agent-list entry.
 export type AcpAgentInfo = {
   name: string
-  description?: string
   // Image URL. Unset falls back to the generic ACP icon.
   icon?: string
 }
