@@ -851,7 +851,12 @@ describe('Workspace', () => {
         '/api/harnesses/status': {
           ...HARNESSES,
           'acp:cline': { availability: { status: 'available' }, acp: { name: 'Cline' } },
-          'acp:amp-acp': { availability: { status: 'available' }, acp: { name: 'Amp' } }
+          'acp:amp-acp': { availability: { status: 'available' }, acp: { name: 'Amp' } },
+          // Wraps to two lines on narrow cards.
+          'acp:opencode': {
+            availability: { status: 'available' },
+            acp: { name: 'OpenCode (legacy ID)' }
+          }
         }
       }
     }

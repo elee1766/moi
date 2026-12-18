@@ -74,7 +74,7 @@ function HarnessOptionButton({ option, selected, onSelect, className }: HarnessO
         onSelect(option.harness)
       }}
       className={cn(
-        'relative flex h-32 min-w-32 flex-1 flex-col items-start justify-between gap-6 rounded-xl bg-card p-4 text-left ring-1 ring-border transition-opacity outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
+        'relative flex min-h-32 min-w-32 flex-1 flex-col items-start justify-between gap-6 rounded-xl bg-card p-4 text-left ring-1 ring-border transition-opacity outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
         (selected === false || option.disabled) && 'opacity-70',
         !selected && !option.disabled && 'cursor-pointer hover:opacity-100',
         option.disabled && 'cursor-not-allowed',
