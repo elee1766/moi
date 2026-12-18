@@ -10,31 +10,38 @@
 // need protocol workarounds get a provider folder instead (see ../hermes).
 import { readFileSync, statSync } from 'node:fs'
 
+import { z } from 'zod'
+
 import { appSettingsPath, saveAcpAgentList } from '../../app-settings'
 
-export type AcpAgentEntry = {
-  id: string
-  name: string
-  description?: string
-  // Image URL shown in the agent picker.
-  icon?: string
-  // Executable name (looked up on the login-shell PATH) or absolute path.
-  command: string
-  args: string[]
-  env?: Record<string, string>
-  // ACP auth method id to select after initialize (`authMethods` in the
-  // agent's initialize response), e.g. "gemini-api-key".
-  auth?: string
-  // Set when the agent was added from the ACP registry.
-  registry?: { id: string; version: string }
-}
-
 const AGENT_ID = /^[a-z0-9][a-z0-9._-]*$/
+
+const agentEntrySchema = z
+  .object({
+    id: z.string().regex(AGENT_ID, 'use lowercase letters, digits, ".", "_" or "-"'),
+    name: z.string().optional(),
+    description: z.string().optional(),
+    // Image URL shown in the agent picker.
+    icon: z.string().optional(),
+    // Executable name (looked up on the login-shell PATH) or absolute path.
+    command: z.string().min(1),
+    args: z.array(z.string()).default([]),
+    env: z.record(z.string(), z.string()).optional(),
+    // ACP auth method id to select after initialize (`authMethods` in the
+    // agent's initialize response), e.g. "gemini-api-key".
+    auth: z.string().min(1).optional(),
+    // Set when the agent was added from the ACP registry.
+    registry: z.object({ id: z.string(), version: z.string() }).optional()
+  })
+  .transform(entry => ({ ...entry, name: entry.name ?? entry.id }))
+
+export type AcpAgentEntry = z.output<typeof agentEntrySchema>
 
 let cache: { path: string; mtimeMs: number; agents: AcpAgentEntry[] } | null = null
 
 // Re-read when settings.json changes, so `moi agents` edits apply without a
-// restart. A missing file or key is an empty list.
+// restart. A missing file or key is an empty list. Synchronous because harness
+// lookups are.
 export function listAcpAgents(): AcpAgentEntry[] {
   const path = appSettingsPath()
   let mtimeMs: number
@@ -74,14 +81,12 @@ export function removeAcpAgent(id: string): void {
 }
 
 function readAgentList(path: string): unknown[] {
-  let raw: unknown
   try {
-    raw = JSON.parse(readFileSync(path, 'utf8'))
+    const agents = (JSON.parse(readFileSync(path, 'utf8')) as { agents?: unknown } | null)?.agents
+    return Array.isArray(agents) ? agents : []
   } catch {
     return []
   }
-  const agents = (raw as { agents?: unknown } | null)?.agents
-  return Array.isArray(agents) ? agents : []
 }
 
 // Invalid entries are dropped with a warning naming the problem, so one bad
@@ -89,62 +94,14 @@ function readAgentList(path: string): unknown[] {
 export function parseAcpAgents(list: unknown[], source: string): AcpAgentEntry[] {
   const agents: AcpAgentEntry[] = []
   list.forEach((item, index) => {
-    const problem = entryProblem(item)
-    if (problem) {
-      console.warn(`${source}: agents[${index}] ${problem}`)
-      return
+    const parsed = agentEntrySchema.safeParse(item)
+    if (!parsed.success) {
+      console.warn(`${source}: agents[${index}] ${z.prettifyError(parsed.error)}`)
+    } else if (agents.some(agent => agent.id === parsed.data.id)) {
+      console.warn(`${source}: agents[${index}] repeats id "${parsed.data.id}"`)
+    } else {
+      agents.push(parsed.data)
     }
-    const entry = item as AcpAgentEntry
-    if (agents.some(agent => agent.id === entry.id)) {
-      console.warn(`${source}: agents[${index}] repeats id "${entry.id}"`)
-      return
-    }
-    agents.push({
-      id: entry.id,
-      name: entry.name ?? entry.id,
-      command: entry.command,
-      args: entry.args ?? [],
-      ...(entry.description && { description: entry.description }),
-      ...(entry.icon && { icon: entry.icon }),
-      ...(entry.env && { env: entry.env }),
-      ...(entry.auth && { auth: entry.auth }),
-      ...(entry.registry && { registry: entry.registry })
-    })
   })
   return agents
-}
-
-function entryProblem(item: unknown): string | null {
-  if (!item || typeof item !== 'object') return 'is not an object'
-  const entry = item as Record<string, unknown>
-  if (typeof entry.id !== 'string' || !AGENT_ID.test(entry.id))
-    return 'needs an "id" of lowercase letters, digits, ".", "_" or "-"'
-  if (typeof entry.command !== 'string' || !entry.command) return 'needs a "command"'
-  if (entry.name !== undefined && typeof entry.name !== 'string') return '"name" must be a string'
-  if (entry.description !== undefined && typeof entry.description !== 'string')
-    return '"description" must be a string'
-  if (entry.icon !== undefined && typeof entry.icon !== 'string') return '"icon" must be a string'
-  if (entry.auth !== undefined && (typeof entry.auth !== 'string' || !entry.auth))
-    return '"auth" must be an auth method id'
-  if (
-    entry.args !== undefined &&
-    !(Array.isArray(entry.args) && entry.args.every(a => typeof a === 'string'))
-  )
-    return '"args" must be a list of strings'
-  if (
-    entry.env !== undefined &&
-    !(
-      entry.env &&
-      typeof entry.env === 'object' &&
-      Object.values(entry.env).every(v => typeof v === 'string')
-    )
-  )
-    return '"env" must map names to strings'
-  const registry = entry.registry as Record<string, unknown> | undefined
-  if (
-    registry !== undefined &&
-    !(registry && typeof registry.id === 'string' && typeof registry.version === 'string')
-  )
-    return '"registry" must have an "id" and a "version"'
-  return null
 }

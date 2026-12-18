@@ -2,8 +2,7 @@
 // `moi agents add` only. Adding a registry agent installs its pinned version
 // into `acp-agents/<id>/<version>/` in the data dir and stores the resulting
 // command in the agent list, so the server never fetches or downloads code.
-import { chmodSync, existsSync, readFileSync } from 'node:fs'
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, rm } from 'node:fs/promises'
 import { basename, join, sep } from 'node:path'
 
 import { DATA_DIR } from '../../data-dir'
@@ -71,14 +70,14 @@ export function registryInstall(agent: RegistryAgent): RegistryInstall | null {
 }
 
 // The installed executable, or null when the agent is not installed yet.
-export function installedCommand(install: RegistryInstall): string | null {
+export async function installedCommand(install: RegistryInstall): Promise<string | null> {
   const command =
     install.kind === 'binary'
       ? install.command
       : install.kind === 'uv'
         ? join(install.dir, 'bin', packageName(install.target.package))
-        : npmBin(install.dir, install.target.package)
-  return command && existsSync(command) ? command : null
+        : await npmBin(install.dir, install.target.package)
+  return command && (await Bun.file(command).exists()) ? command : null
 }
 
 // Install once per version, then return the agent-list fields that launch it.
@@ -86,7 +85,7 @@ export async function installRegistryAgent(
   agent: RegistryAgent,
   install: RegistryInstall
 ): Promise<Pick<AcpAgentEntry, 'command' | 'args' | 'env'>> {
-  let command = installedCommand(install)
+  let command = await installedCommand(install)
   if (!command) {
     await rm(install.dir, { recursive: true, force: true })
     await mkdir(install.dir, { recursive: true })
@@ -108,16 +107,10 @@ async function runInstall(install: RegistryInstall): Promise<string> {
     return install.command
   }
   if (install.kind === 'npm') {
-    await run([
-      'npm',
-      'install',
-      '--prefix',
-      dir,
-      '--no-audit',
-      '--no-fund',
-      install.target.package
-    ])
-    const command = npmBin(dir, install.target.package)
+    // Bun runs moi, so it is always there. `--trust` lets the agent's own
+    // install script run, as npm would.
+    await run([process.execPath, 'add', '--cwd', dir, '--trust', install.target.package])
+    const command = await npmBin(dir, install.target.package)
     if (!command) throw new Error(`${install.target.package} has no executable to run`)
     return command
   }
@@ -126,7 +119,8 @@ async function runInstall(install: RegistryInstall): Promise<string> {
     UV_TOOL_BIN_DIR: join(dir, 'bin')
   })
   const command = join(dir, 'bin', packageName(install.target.package))
-  if (!existsSync(command)) throw new Error(`${install.target.package} did not install ${command}`)
+  if (!(await Bun.file(command).exists()))
+    throw new Error(`${install.target.package} did not install ${command}`)
   return command
 }
 
@@ -139,11 +133,11 @@ function packageName(spec: string): string {
 
 // The executable npx would pick: the package's only bin, or the one named
 // after the package.
-function npmBin(dir: string, spec: string): string | null {
+async function npmBin(dir: string, spec: string): Promise<string | null> {
   const name = packageName(spec)
   let bin: unknown
   try {
-    bin = JSON.parse(readFileSync(join(dir, 'node_modules', name, 'package.json'), 'utf8')).bin
+    bin = (await Bun.file(join(dir, 'node_modules', name, 'package.json')).json()).bin
   } catch {
     return null
   }
@@ -166,14 +160,15 @@ async function downloadBinary(target: BinaryTarget, dir: string, command: string
   }
   const name = basename(new URL(url).pathname)
   const archive = join(dir, `.download-${name}`)
-  await writeFile(archive, bytes)
+  await Bun.write(archive, bytes)
   if (/\.zip$/i.test(name)) await run(['unzip', '-q', archive, '-d', dir])
   else if (/\.(tar\.gz|tgz|tar\.bz2|tar\.xz|tar)$/i.test(name))
     await run(['tar', '-xf', archive, '-C', dir])
-  else await writeFile(command, bytes)
+  else await Bun.write(command, bytes)
   await rm(archive, { force: true })
-  if (!existsSync(command)) throw new Error(`${url} does not contain ${basename(command)}`)
-  chmodSync(command, 0o755)
+  if (!(await Bun.file(command).exists()))
+    throw new Error(`${url} does not contain ${basename(command)}`)
+  await chmod(command, 0o755)
 }
 
 async function run(cmd: string[], env?: Record<string, string>): Promise<void> {

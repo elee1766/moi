@@ -64,11 +64,6 @@ export function allHarnesses(): Harness[] {
   ]
 }
 
-// The UI facts for an ACP agent in the list.
-export function acpAgentFor(harness: AcpHarnessType): AcpAgentEntry | undefined {
-  return findAcpAgent(acpAgentId(harness))
-}
-
 // Is this string a harness moi can actually drive? (Validates the `harness`
 // field on workspace registration.)
 export function isHarnessType(value: unknown): value is HarnessType {

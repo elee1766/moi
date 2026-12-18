@@ -4,10 +4,7 @@ import { homedir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 
 import { harnessInstructionMessage } from '@/lib/harness-instructions'
-import { acpHarness } from '@/lib/harness-types'
 import type { BuiltinHarnessType, HarnessAvailability, HarnessInstallations } from '@/lib/types'
-
-import { listAcpAgents } from './acp/agents'
 
 import { cachedLoginShellPath, loginShellPath, mergeSearchPaths } from './shell-path'
 
@@ -136,12 +133,6 @@ export async function detectInstalledHarnesses(path?: string): Promise<HarnessIn
     'claude-code': Boolean(findHarnessExecutable('claude-code', path)),
     codex: Boolean(findHarnessExecutable('codex', path)),
     openclaw: Boolean(findHarnessExecutable('openclaw', path)),
-    hermes: Boolean(findHarnessExecutable('hermes', path)),
-    ...Object.fromEntries(
-      listAcpAgents().map(agent => [
-        acpHarness(agent.id),
-        Boolean(findCommand(agent.command, [], path))
-      ])
-    )
+    hermes: Boolean(findHarnessExecutable('hermes', path))
   }
 }

@@ -11,26 +11,25 @@
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { BUILTIN_HARNESS_LABEL, acpAgentId, acpHarness, isAcpHarness } from '@/lib/harness-types'
-import type { BuiltinHarnessType, HarnessType } from '@/lib/types'
+import {
+  BUILTIN_HARNESS_LABEL,
+  HARNESS_ORDER,
+  acpAgentId,
+  acpHarness,
+  isAcpHarness
+} from '@/lib/harness-types'
+import type { HarnessType } from '@/lib/types'
 
 import { findAcpAgent, listAcpAgents } from './acp/agents'
 import { listCodexWorkspaceSuggestions } from './codex/workspace-suggestions'
 import { type HermesProfile, discoverHermesProfiles } from './hermes/discovery'
 import { type OpenClawAgent, discoverOpenClawAgents } from './openclaw/discovery'
 
-const BUILTIN_HARNESSES: readonly BuiltinHarnessType[] = [
-  'claude-code',
-  'codex',
-  'hermes',
-  'openclaw'
-]
-
 // Harness names accepted by `--harness`, in the order they are listed to the
 // user: the built-in ones, then the ACP agent list. Detection order is
 // separate (see detectHarness).
 export function harnessNames(): HarnessType[] {
-  return [...BUILTIN_HARNESSES, ...listAcpAgents().map(agent => acpHarness(agent.id))]
+  return [...HARNESS_ORDER, ...listAcpAgents().map(agent => acpHarness(agent.id))]
 }
 
 export function harnessLabel(harness: HarnessType): string {

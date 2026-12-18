@@ -31,7 +31,7 @@ import { findCommand, findHarnessExecutable } from '../../harness/executable'
 import { loginShellPath } from '../../harness/shell-path'
 import { listWorkspaces, tildify } from '../../workspaces/registry'
 import pc from '../pc'
-import { columns } from '../ui'
+import { columns, keyValue } from '../ui'
 
 async function printAgents(): Promise<void> {
   await loginShellPath()
@@ -148,9 +148,7 @@ async function addFromRegistry(query?: string): Promise<void> {
     return
   }
   const install = registryInstall(agent)!
-  const card: [string, string][] = [
-    ['Package', install.kind === 'binary' ? install.target.archive : install.target.package]
-  ]
+  const source = install.kind === 'binary' ? install.target.archive : install.target.package
   console.log(
     '\n  ' +
       pc.bold(agent.name) +
@@ -158,10 +156,10 @@ async function addFromRegistry(query?: string): Promise<void> {
       pc.dim(`v${agent.version}`) +
       (agent.description ? '\n  ' + pc.dim(agent.description) : '') +
       '\n\n' +
-      card.map(([k, v]) => `  ${pc.dim(k.padEnd(9))} ${v}`).join('\n') +
+      keyValue([[pc.dim('Package'), source]]) +
       '\n'
   )
-  if (!installedCommand(install)) {
+  if (!(await installedCommand(install))) {
     const ok = answer(
       await p.confirm({ message: `Download and add ${agent.name}?`, initialValue: false })
     )

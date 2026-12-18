@@ -478,8 +478,7 @@ export type BuiltinHarnessType = 'claude-code' | 'openclaw' | 'codex' | 'hermes'
 export type AcpHarnessType = `acp:${string}`
 export type HarnessType = BuiltinHarnessType | AcpHarnessType
 
-// What the UI shows for an ACP agent. Built-in harnesses keep their labels in
-// the client.
+// What the UI shows for an ACP agent, from its agent-list entry.
 export type AcpAgentInfo = {
   name: string
   description?: string

@@ -7,8 +7,6 @@ import { cn } from '@/client/lib/cn'
 import { DEFAULT_PRIMARY_COLOR, deriveThemeColors, resolveThemeColorOverrides } from '@/lib/themes'
 import type { WorkspaceIcon as WorkspaceIconValue, WorkspaceLayout, HarnessType } from '@/lib/types'
 
-export { harnessIcon }
-
 type WorkspaceIconProps = {
   className?: string
   icon?: WorkspaceIconValue | { type: 'glyph'; value: 'dots'; background?: 'theme' }

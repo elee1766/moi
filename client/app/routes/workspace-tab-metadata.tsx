@@ -1,7 +1,8 @@
 import { createElement, useLayoutEffect, useRef } from 'react'
 import { useLocation } from 'wouter'
 
-import { harnessIcon, workspaceIconColors } from '@/client/components/shared/workspace-icon'
+import { workspaceIconColors } from '@/client/components/shared/workspace-icon'
+import { harnessIcon } from '@/client/lib/harness-presentation'
 import { useWorkspaceLayoutCtx } from '@/client/features/workspace/workspace-layout-context'
 import { resolveIdentityIcon } from '@/client/lib/identity-icon-registry'
 

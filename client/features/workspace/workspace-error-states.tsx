@@ -4,7 +4,7 @@ import { HttpError } from '@/client/api/http'
 import { useLocation } from 'wouter'
 import { IconFolderOff } from '@tabler/icons-react'
 
-import { harnessIcon } from '@/client/components/shared/workspace-icon'
+import { harnessIcon } from '@/client/lib/harness-presentation'
 import { Button } from '@/client/components/ui/button'
 import { useDeleteWorkspace } from '@/client/features/home/api'
 import type { HarnessAvailability, HarnessType } from '@/lib/types'

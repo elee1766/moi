@@ -3,7 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server'
 
 import { COLOR_THEMES, DEFAULT_PRIMARY_COLOR, deriveThemeColors } from '@/lib/themes'
 
-import { WorkspaceIcon, harnessIcon } from './workspace-icon'
+import { harnessIcon } from '@/client/lib/harness-presentation'
+
+import { WorkspaceIcon } from './workspace-icon'
 
 test('workspace icon paints themed glyphs with primary foreground', () => {
   const html = renderToStaticMarkup(
